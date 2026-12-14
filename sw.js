@@ -1,5 +1,5 @@
-const CACHE_NAME = 'printlink-shell-v1';
-const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app.js', './project-manager.js', './connector-engine.js', './printer-driver.js'];
+const CACHE_NAME = 'printlink-shell-v2';
+const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app.js', './project-manager.js', './connector-engine.js', './printer-driver.js', './document-designer.js', './document-designer.css'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));

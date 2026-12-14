@@ -1,6 +1,7 @@
 import { ProjectManager } from './project-manager.js';
 import { ConnectorEngine } from './connector-engine.js';
 import { PrinterDriver } from './printer-driver.js';
+import { DocumentDesigner } from './document-designer.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -8,6 +9,7 @@ const toastNode = $('#toast');
 let toastTimer;
 let editingId = null;
 let rawBtActive = false;
+let designer = null;
 
 function toast(message) {
   toastNode.textContent = message;
@@ -49,6 +51,7 @@ function updatePrinter(state, name) {
   dot.style.background = connected ? 'var(--green)' : state === 'rawbt' ? '#f5c879' : '#778198';
   dot.style.boxShadow = connected ? '0 0 10px rgba(109,224,178,.65)' : 'none';
   rawBtActive = state === 'rawbt';
+  if (designer) void designer.refreshPrinters();
 }
 
 function updateConnectorSummary() {
@@ -107,12 +110,25 @@ function actionButton(text, action, id, className = 'small') {
 }
 
 function showPreview(project) {
-  const sample = { titulo: 'Pedido nuevo', numero: '1048', fecha: new Date().toLocaleString('es-MX'), detalle: '2 × Café\n1 × Pan artesanal', qr: 'https://ejemplo.com/pedido/1048' };
-  $('#ticketPreview').textContent = project.template.replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => {
+  $('#ticketPreview').textContent = textPreview(project.template);
+}
+
+function textPreview(template) {
+  const sample = { titulo: 'Pedido nuevo', numero: '1048', fecha: new Date().toLocaleString('es-MX'), detalle: '2 × Café\n1 × Pan artesanal', qr: 'https://ejemplo.com/pedido' };
+  return String(template).replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => {
     const value = key.trim().split('.').reduce((current, prop) => current?.[prop], sample);
     return value == null ? `{{${key}}}` : typeof value === 'object' ? JSON.stringify(value) : String(value);
   }).replace(/\[\/?(?:B|BIG|CENTER)\]/gi, '').replace(/\[QR:([\s\S]*?)\]/gi, '▦ Código QR: $1').trim();
 }
+
+designer = new DocumentDesigner({
+  driver,
+  onPrinterChange: updatePrinter,
+  onTemplateChange: template => { $('#ticketPreview').textContent = textPreview(template); },
+  onPrint: () => printDesignerSample(),
+  onLog: log,
+  onToast: toast
+});
 
 function resetForm() {
   editingId = null;
@@ -120,6 +136,7 @@ function resetForm() {
   $('#pollInterval').value = '15';
   $('#editorTitle').textContent = 'Crear proyecto';
   syncTriggerFields();
+  designer.setTemplate($('#ticketTemplate').value);
 }
 
 function syncTriggerFields() {
@@ -137,6 +154,7 @@ function fillForm(project) {
   $('#sourceUrl').value = project.source.url;
   $('#pollInterval').value = String(Math.max(5, Math.round(project.source.intervalMs / 1000)));
   $('#ticketTemplate').value = project.template;
+  designer.setTemplate(project.template);
   syncTriggerFields();
   $('#editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -216,6 +234,16 @@ async function printSample() {
     log('Ticket de prueba enviado.', 'ok');
   } catch (error) { toast(error.message); }
 }
+
+async function printDesignerSample() {
+  const sample = { titulo: 'Pedido de ejemplo', numero: '1048', fecha: new Date().toLocaleString('es-MX'), detalle: '2 × Café\n1 × Pan artesanal', qr: 'https://ejemplo.com/pedido' };
+  try {
+    if (rawBtActive) await driver.printViaRawBT($('#ticketTemplate').value, sample);
+    else await driver.print($('#ticketTemplate').value, sample);
+    log(`Prueba del diseñador enviada a ${driver.name}.`, 'ok');
+    toast('Prueba enviada a la impresora seleccionada.');
+  } catch (error) { toast(error.message); }
+}
 $('#quickPrintBtn').addEventListener('click', printSample);
 $('#printDeviceTestBtn').addEventListener('click', printSample);
 $('#simulateBtn').addEventListener('click', () => {
@@ -233,9 +261,10 @@ $('#usbBtn').addEventListener('click', async () => {
   try { const name = await driver.connectUsb(); toast(`Impresora conectada: ${name}`); log(`USB conectado: ${name}.`, 'ok'); }
   catch (error) { toast(error.message); }
 });
-$('#rawbtBtn').addEventListener('click', () => {
+$('#rawbtBtn').addEventListener('click', async () => {
   if (!/Android/i.test(navigator.userAgent)) { toast('RawBT requiere Android. Puedes usar Web Bluetooth o USB en un navegador compatible.'); return; }
-  rawBtActive = true;
+  if (driver.connected) await driver.disconnect();
+  driver.mode = 'rawbt';
   updatePrinter('rawbt', 'RawBT');
   toast('RawBT seleccionado. Pulsa “Imprimir prueba” para enviar el trabajo.');
   log('Puente RawBT listo para enviar ESC/POS desde Android.', 'info');

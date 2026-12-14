@@ -9,6 +9,7 @@ PWA ligera en HTML, CSS y JavaScript vanilla para conectar eventos de sitios web
 - Importación de proyecto desde `?import=BASE64URL` y exportación de un enlace copiable.
 - Conectores de consulta REST (GET), Server-Sent Events y WebSocket; el modo manual sirve para pruebas.
 - Plantillas con `{{variables}}`, etiquetas `[B]`, `[BIG]`, `[CENTER]` y códigos `[QR:contenido]`.
+- Diseñador visual editable con selección de impresoras autorizadas, conexión Bluetooth/USB/RawBT y vista previa adaptable a papel de 58 u 80 mm.
 - Salida ESC/POS por Web Bluetooth, WebUSB o esquema `rawbt:base64,` en Android con RawBT instalado.
 - Caché de la app para abrir la interfaz sin conexión.
 
@@ -25,8 +26,8 @@ Abre `http://localhost:8000`. En un servidor público, despliega estos archivos 
 ## Flujo rápido
 
 1. Abre **Proyectos → Nuevo proyecto** y define nombre, tipo de disparador, URL e intervalo REST.
-2. Ajusta la plantilla con los nombres de campos que envía tu endpoint.
-3. En **Impresora**, vincula Bluetooth/USB, o en Android selecciona RawBT.
+2. En el diseñador, elige una impresora autorizada o vincula Bluetooth/USB/RawBT, selecciona 58 u 80 mm y edita directamente el papel. Inserta campos dinámicos, aplica formato o añade un QR; la plantilla avanzada sigue disponible.
+3. Pulsa **Guardar proyecto**. La vista muestra datos de ejemplo; al imprimir se sustituyen por los campos recibidos del evento.
 4. Pulsa **Conectar** en el proyecto. REST toma una lectura inicial como punto de control y procesa cambios posteriores para evitar reimprimir el estado antiguo.
 5. Usa **Compartir** para copiar el enlace e importar la misma configuración en otro dispositivo.
 
@@ -38,6 +39,7 @@ Abre `http://localhost:8000`. En un servidor público, despliega estos archivos 
 - RawBT requiere Android y la app instalada. Los caracteres fuera de ASCII dependen de la página de códigos configurada en la impresora.
 - Los enlaces de importación contienen nombre, fuente y plantilla codificados en Base64URL; no son un mecanismo de cifrado. La app bloquea parámetros URL típicos de secretos, pero no se deben incluir credenciales.
 - Los permisos de Bluetooth/USB no se pueden guardar como una conexión universal reutilizable entre navegadores; pueden requerir que la persona los vuelva a conceder.
+- El ancho de 58/80 mm ajusta la vista previa. El ancho imprimible real, los saltos de línea y las fuentes varían según el modelo y su configuración.
 - La generación de QR para compartir el proyecto no está incluida en esta primera iteración. El enlace copiable sí importa el proyecto.
 
 ## Estructura
@@ -47,6 +49,7 @@ Abre `http://localhost:8000`. En un servidor público, despliega estos archivos 
 - `project-manager.js`: persistencia e importación/exportación.
 - `connector-engine.js`: REST, SSE y WebSocket.
 - `printer-driver.js`: comandos ESC/POS y transportes.
+- `document-designer.js` y `document-designer.css`: editor visual, selección de destino y vista previa de papel.
 - `manifest.json`, `sw.js`, `icon.svg`: instalación y modo offline.
 
 ## Siguientes pasos sugeridos

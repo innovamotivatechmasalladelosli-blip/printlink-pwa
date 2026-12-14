@@ -77,14 +77,85 @@ export class PrinterDriver {
     this.usbInterface = null;
     this.bleService = localStorage.getItem('printlink.bleService') || DEFAULTS.bleService;
     this.bleCharacteristic = localStorage.getItem('printlink.bleCharacteristic') || DEFAULTS.bleCharacteristic;
+    this.authorizedDevices = new Map();
   }
 
   get connected() { return Boolean(this.mode && this.mode !== 'rawbt'); }
   get name() { return this.device?.name || (this.mode === 'bluetooth' ? 'Impresora Bluetooth' : this.mode === 'usb' ? 'Impresora USB' : '—'); }
 
+  async availableDevices() {
+    this.authorizedDevices.clear();
+    const devices = [];
+    if (navigator.bluetooth?.getDevices) {
+      try {
+        const bluetoothDevices = await navigator.bluetooth.getDevices();
+        bluetoothDevices.forEach((device, index) => {
+          const id = `bluetooth:${device.id || index}`;
+          this.authorizedDevices.set(id, { type: 'bluetooth', device });
+          devices.push({ id, type: 'bluetooth', name: device.name || 'Impresora Bluetooth' });
+        });
+      } catch {}
+    }
+    if (navigator.usb?.getDevices) {
+      try {
+        const usbDevices = await navigator.usb.getDevices();
+        usbDevices.forEach((device, index) => {
+          const id = `usb:${device.vendorId}:${device.productId}:${device.serialNumber || index}`;
+          this.authorizedDevices.set(id, { type: 'usb', device });
+          devices.push({ id, type: 'usb', name: device.productName || `USB ${device.vendorId}:${device.productId}` });
+        });
+      } catch {}
+    }
+    return devices;
+  }
+
+  async connectAuthorizedDevice(id) {
+    const entry = this.authorizedDevices.get(id);
+    if (!entry) throw new Error('La impresora autorizada ya no está disponible. Actualiza la lista e inténtalo de nuevo.');
+    const { type, device } = entry;
+    if (this.device && this.device !== device) await this.disconnect();
+    if (type === 'bluetooth') {
+      if (this.device === device && this.mode === 'bluetooth' && device.gatt?.connected) return this.name;
+      if (!device.gatt) throw new Error('La impresora Bluetooth no está disponible. Vuelve a vincularla.');
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(this.bleService);
+      const characteristic = await service.getCharacteristic(this.bleCharacteristic);
+      this.device = device;
+      this.characteristic = characteristic;
+      this.mode = 'bluetooth';
+      this.onStatus('connected', this.name);
+      device.addEventListener('gattserverdisconnected', () => {
+        if (this.device === device) { this.mode = null; this.characteristic = null; this.onStatus('disconnected', '—'); }
+      });
+      return this.name;
+    }
+    if (this.device === device && this.mode === 'usb' && device.opened) return this.name;
+    await device.open();
+    if (!device.configuration) await device.selectConfiguration(1);
+    let endpoint;
+    let iface;
+    for (const configuration of device.configuration.interfaces) {
+      for (const alternate of configuration.alternates) {
+        const outEndpoint = alternate.endpoints.find(item => item.direction === 'out');
+        if (outEndpoint) { endpoint = outEndpoint; iface = configuration; break; }
+      }
+      if (endpoint) break;
+    }
+    if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
+    await device.claimInterface(iface.interfaceNumber);
+    this.device = device;
+    this.usbEndpoint = endpoint.endpointNumber;
+    this.usbInterface = iface.interfaceNumber;
+    this.mode = 'usb';
+    this.onStatus('connected', this.name);
+    return this.name;
+  }
+
   async connectBluetooth() {
     if (!navigator.bluetooth) throw new Error('Web Bluetooth no está disponible en este navegador. Prueba Chrome o Edge en HTTPS.');
     const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [this.bleService] });
+    if (this.device === device && this.mode === 'bluetooth' && device.gatt?.connected) return this.name;
+    if (this.device && this.device !== device) await this.disconnect();
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(this.bleService);
     const characteristic = await service.getCharacteristic(this.bleCharacteristic);
@@ -101,6 +172,8 @@ export class PrinterDriver {
   async connectUsb() {
     if (!navigator.usb) throw new Error('WebUSB no está disponible en este navegador. Prueba Chrome o Edge en HTTPS.');
     const device = await navigator.usb.requestDevice({ filters: [] });
+    if (this.device === device && this.mode === 'usb' && device.opened) return this.name;
+    if (this.device && this.device !== device) await this.disconnect();
     await device.open();
     if (!device.configuration) await device.selectConfiguration(1);
     let endpoint;
@@ -153,6 +226,7 @@ export class PrinterDriver {
     let binary = '';
     for (let i = 0; i < payload.length; i += 0x8000) binary += String.fromCharCode(...payload.subarray(i, i + 0x8000));
     const base64 = btoa(binary);
+    this.mode = 'rawbt';
     this.onStatus('rawbt', 'RawBT');
     location.href = `rawbt:base64,${base64}`;
   }
