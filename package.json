@@ -1,0 +1,8 @@
+{
+  "name": "printlink-pwa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/data-mapper.test.mjs"
+  }
+}

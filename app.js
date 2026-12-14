@@ -2,6 +2,7 @@ import { ProjectManager } from './project-manager.js';
 import { ConnectorEngine } from './connector-engine.js';
 import { PrinterDriver } from './printer-driver.js';
 import { DocumentDesigner } from './document-designer.js';
+import { applyMapping, DEFAULT_SAMPLE_JSON, DEFAULT_SCRIPT, EXAMPLE_EVENT, listSamplePaths, normalizeMapping } from './data-mapper.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -136,6 +137,7 @@ function resetForm() {
   $('#pollInterval').value = '15';
   $('#editorTitle').textContent = 'Crear proyecto';
   syncTriggerFields();
+  setMappingEditor({ mode: 'visual', fields: [], script: DEFAULT_SCRIPT });
   designer.setTemplate($('#ticketTemplate').value);
 }
 
@@ -155,8 +157,108 @@ function fillForm(project) {
   $('#pollInterval').value = String(Math.max(5, Math.round(project.source.intervalMs / 1000)));
   $('#ticketTemplate').value = project.template;
   designer.setTemplate(project.template);
+  setMappingEditor(project.mapping);
   syncTriggerFields();
   $('#editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function mappingField(labelText, control) {
+  const label = document.createElement('label');
+  label.textContent = labelText;
+  label.append(control);
+  return label;
+}
+
+function addMappingRow(field = {}) {
+  $('#mappingRows').querySelector('.mapping-empty')?.remove();
+  const row = document.createElement('div');
+  row.className = 'mapping-row';
+
+  const target = document.createElement('input');
+  target.className = 'mapping-target'; target.value = field.target || ''; target.placeholder = 'ej. numero'; target.maxLength = 40; target.autocomplete = 'off';
+  const path = document.createElement('input');
+  path.className = 'mapping-path'; path.value = field.path || ''; path.placeholder = 'ej. order.id'; path.maxLength = 240; path.autocomplete = 'off'; path.setAttribute('list', 'mappingPathSuggestions');
+  const transform = document.createElement('select');
+  transform.className = 'mapping-transform';
+  for (const [value, label] of [['text', 'Texto'], ['trim', 'Quitar espacios'], ['uppercase', 'Mayúsculas'], ['lowercase', 'Minúsculas'], ['number', 'Número'], ['date', 'Fecha local'], ['json', 'JSON']]) {
+    const option = document.createElement('option'); option.value = value; option.textContent = label; transform.append(option);
+  }
+  transform.value = field.transform || 'text';
+  const fallback = document.createElement('input');
+  fallback.className = 'mapping-fallback'; fallback.value = field.fallback || ''; fallback.placeholder = 'opcional'; fallback.maxLength = 1_000;
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'btn small mapping-remove'; remove.textContent = 'Quitar'; remove.setAttribute('aria-label', 'Quitar este campo del mapeo');
+  remove.addEventListener('click', () => {
+    row.remove();
+    if (!$('#mappingRows').querySelector('.mapping-row')) renderMappingRows();
+  });
+
+  row.append(mappingField('Variable del ticket', target), mappingField('Ruta JSON de origen', path), mappingField('Transformación', transform), mappingField('Valor por defecto', fallback), remove);
+  $('#mappingRows').append(row);
+}
+
+function renderMappingRows(fields = []) {
+  const container = $('#mappingRows');
+  container.replaceChildren();
+  if (!fields.length) {
+    const empty = document.createElement('div'); empty.className = 'mapping-empty';
+    empty.textContent = 'Aún no hay campos. Añade uno para relacionar el JSON del conector con tu ticket.';
+    container.append(empty);
+    return;
+  }
+  fields.forEach(addMappingRow);
+}
+
+function refreshMappingSuggestions() {
+  const suggestions = $('#mappingPathSuggestions');
+  suggestions.replaceChildren();
+  try {
+    for (const path of listSamplePaths(JSON.parse($('#mappingSample').value))) {
+      const option = document.createElement('option'); option.value = path; suggestions.append(option);
+    }
+  } catch { /* El JSON incompleto se reporta al probar el mapeo. */ }
+}
+
+function syncMappingMode() {
+  const scriptMode = $('#mappingMode').value === 'script';
+  $('#mappingVisualPanel').hidden = scriptMode;
+  $('#mappingScriptPanel').hidden = !scriptMode;
+}
+
+function setMappingEditor(input = {}) {
+  const mapping = normalizeMapping({ ...input, script: input.script || DEFAULT_SCRIPT });
+  $('#mappingMode').value = mapping.mode;
+  $('#mappingScript').value = mapping.script || DEFAULT_SCRIPT;
+  $('#mappingSample').value = DEFAULT_SAMPLE_JSON;
+  renderMappingRows(mapping.fields);
+  syncMappingMode();
+  refreshMappingSuggestions();
+  $('#mappingPreview').textContent = 'La salida transformada aparecerá aquí.';
+  $('#mappingPreview').classList.remove('error');
+}
+
+function readMappingForm() {
+  const fields = [...$('#mappingRows').querySelectorAll('.mapping-row')].map(row => ({
+    target: row.querySelector('.mapping-target').value,
+    path: row.querySelector('.mapping-path').value,
+    transform: row.querySelector('.mapping-transform').value,
+    fallback: row.querySelector('.mapping-fallback').value
+  }));
+  return normalizeMapping({ mode: $('#mappingMode').value, fields, script: $('#mappingScript').value });
+}
+
+async function testMapping() {
+  const button = $('#testMappingBtn');
+  button.disabled = true;
+  $('#mappingPreview').classList.remove('error');
+  try {
+    const sample = JSON.parse($('#mappingSample').value);
+    const result = await applyMapping(sample, readMappingForm());
+    $('#mappingPreview').textContent = JSON.stringify(result, null, 2);
+  } catch (error) {
+    $('#mappingPreview').textContent = error.message;
+    $('#mappingPreview').classList.add('error');
+  } finally { button.disabled = false; }
 }
 
 function dataForEvent(event) {
@@ -165,7 +267,10 @@ function dataForEvent(event) {
 }
 
 async function handleEvent(event, project) {
-  const data = dataForEvent(event);
+  let mappedEvent;
+  try { mappedEvent = await applyMapping(event, project.mapping); }
+  catch (error) { log(`Error de mapeo en ${project.name}: ${error.message}`, 'error'); return; }
+  const data = dataForEvent(mappedEvent);
   if (!driver.connected) { log(`Evento de ${project.name} recibido; conecta una impresora para imprimir.`, 'info'); return; }
   try { await driver.print(project.template, data); log(`Ticket enviado a ${driver.name}: ${project.name}.`, 'ok'); }
   catch (error) { log(`Error de impresión: ${error.message}`, 'error'); }
@@ -178,6 +283,11 @@ function switchTab(tab) {
 
 $$('.nav button').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
 $('#triggerType').addEventListener('change', syncTriggerFields);
+$('#mappingMode').addEventListener('change', syncMappingMode);
+$('#addMappingRowBtn').addEventListener('click', () => addMappingRow());
+$('#mappingSample').addEventListener('input', refreshMappingSuggestions);
+$('#testMappingBtn').addEventListener('click', testMapping);
+$('#resetMappingSampleBtn').addEventListener('click', () => { $('#mappingSample').value = DEFAULT_SAMPLE_JSON; refreshMappingSuggestions(); });
 $('#projectForm').addEventListener('submit', event => {
   event.preventDefault();
   try {
@@ -185,6 +295,7 @@ $('#projectForm').addEventListener('submit', event => {
       id: editingId || undefined,
       name: $('#projectName').value,
       source: { type: $('#triggerType').value, url: $('#sourceUrl').value, intervalMs: Number($('#pollInterval').value) * 1000 },
+      mapping: readMappingForm(),
       template: $('#ticketTemplate').value
     });
     log(`Proyecto guardado: ${project.name}.`, 'ok');
@@ -248,8 +359,11 @@ $('#quickPrintBtn').addEventListener('click', printSample);
 $('#printDeviceTestBtn').addEventListener('click', printSample);
 $('#simulateBtn').addEventListener('click', () => {
   const project = projectManager.list()[0];
-  const sample = { titulo: 'Pedido de demostración', numero: String(Math.floor(Math.random() * 8000 + 1000)), fecha: new Date().toLocaleString('es-MX'), detalle: '1 × Producto de ejemplo', qr: 'https://ejemplo.com/pedido' };
-  if (project) void handleEvent(sample, project);
+  if (project) {
+    const hasMapping = project.mapping?.mode === 'script' || project.mapping?.fields?.length;
+    const sample = hasMapping ? EXAMPLE_EVENT : { titulo: 'Pedido de demostración', numero: String(Math.floor(Math.random() * 8000 + 1000)), fecha: new Date().toLocaleString('es-MX'), detalle: '1 × Producto de ejemplo', qr: 'https://ejemplo.com/pedido' };
+    void handleEvent(sample, project);
+  }
   else log('Evento de demostración recibido. Crea un proyecto para probar su plantilla.', 'info');
 });
 $('#clearLogBtn').addEventListener('click', () => $('#console').replaceChildren());
@@ -285,6 +399,7 @@ try {
   const imported = await projectManager.importFromLocation();
   if (imported) { toast(`Proyecto importado: ${imported.name}`); log(`Proyecto importado desde enlace: ${imported.name}.`, 'ok'); switchTab('projects'); }
 } catch (error) { toast(`No se pudo importar: ${error.message}`); }
+setMappingEditor();
 renderProjects();
 syncTriggerFields();
 const features = [`Web Bluetooth: ${navigator.bluetooth ? 'disponible' : 'no disponible'}`, `WebUSB: ${navigator.usb ? 'disponible' : 'no disponible'}`, `RawBT: ${/Android/i.test(navigator.userAgent) ? 'Android detectado' : 'requiere Android'}`];

@@ -1,3 +1,5 @@
+import { normalizeMapping } from './data-mapper.js';
+
 const STORAGE_KEY = 'printlink.projects.v1';
 const ALLOWED_TRIGGERS = new Set(['rest', 'sse', 'websocket', 'manual']);
 const SENSITIVE_QUERY = /^(token|access_token|api[_-]?key|key|secret|password|auth|authorization)$/i;
@@ -26,6 +28,7 @@ function normalizeProject(input) {
     name,
     source: { type, url, intervalMs },
     template: String(input.template ?? '{{titulo}}\n{{numero}}\n{{fecha}}').slice(0, 6000),
+    mapping: normalizeMapping(input.mapping),
     createdAt: input.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
@@ -55,7 +58,9 @@ export class ProjectManager {
   read() {
     try {
       const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-      return Array.isArray(value) ? value.map(item => normalizeProject(item)) : [];
+      return Array.isArray(value) ? value.flatMap(item => {
+        try { return [normalizeProject(item)]; } catch { return []; }
+      }) : [];
     } catch {
       return [];
     }
@@ -93,7 +98,8 @@ export class ProjectManager {
       }
       if (parsed.username || parsed.password) throw new Error('La URL incluye credenciales. Elimínalas antes de compartir.');
     }
-    const encoded = encodeBase64Url(JSON.stringify({ version: 1, project: { name: project.name, source: project.source, template: project.template } }));
+    const encoded = encodeBase64Url(JSON.stringify({ version: 1, project: { name: project.name, source: project.source, template: project.template, mapping: project.mapping } }));
+    if (encoded.length > 30_000) throw new Error('El proyecto supera el tamaño permitido para compartirlo. Reduce el código o la configuración.');
     return `${location.origin}${location.pathname}?import=${encoded}`;
   }
 
