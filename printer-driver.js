@@ -1,0 +1,171 @@
+const DEFAULTS = {
+  bleService: '0000ae30-0000-1000-8000-00805f9b34fb',
+  bleCharacteristic: '0000ae01-0000-1000-8000-00805f9b34fb'
+};
+const encoder = new TextEncoder();
+const ESC = 0x1b, GS = 0x1d;
+
+function bytes(...values) { return new Uint8Array(values); }
+function concat(chunks) {
+  const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const result = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
+  return result;
+}
+function resolvePath(data, path) {
+  return path.trim().split('.').reduce((value, key) => value == null ? '' : value[key], data) ?? '';
+}
+
+function qrCommands(value) {
+  const data = encoder.encode(String(value ?? '').trim());
+  if (!data.length || data.length > 700) return [];
+  const length = data.length + 3;
+  const pL = length & 0xff, pH = (length >> 8) & 0xff;
+  return [
+    bytes(GS, 0x28, 0x6b, 4, 0, 49, 65, 50, 0),
+    bytes(GS, 0x28, 0x6b, 3, 0, 49, 67, 6),
+    bytes(GS, 0x28, 0x6b, 3, 0, 49, 69, 48),
+    concat([bytes(GS, 0x28, 0x6b, pL, pH, 49, 80, 48), data]),
+    bytes(GS, 0x28, 0x6b, 3, 0, 49, 81, 48),
+    bytes(10)
+  ];
+}
+
+export function renderEscPos(template, data = {}) {
+  const chunks = [bytes(ESC, 0x40)];
+  const tokens = String(template).split(/(\[\/?(?:B|BIG|CENTER)\]|\[QR:[\s\S]*?\])/gi);
+  let bold = false, big = false, align = 'left';
+  const setStyle = () => {
+    chunks.push(bytes(ESC, 0x45, bold ? 1 : 0));
+    chunks.push(bytes(GS, 0x21, big ? 0x11 : 0x00));
+    chunks.push(bytes(ESC, 0x61, align === 'center' ? 1 : 0));
+  };
+  for (const token of tokens) {
+    if (!token) continue;
+    const upper = token.toUpperCase();
+    if (upper === '[B]') { bold = true; setStyle(); continue; }
+    if (upper === '[/B]') { bold = false; setStyle(); continue; }
+    if (upper === '[BIG]') { big = true; setStyle(); continue; }
+    if (upper === '[/BIG]') { big = false; setStyle(); continue; }
+    if (upper === '[CENTER]') { align = 'center'; setStyle(); continue; }
+    if (upper === '[/CENTER]') { align = 'left'; setStyle(); continue; }
+    const qrMatch = token.match(/^\[QR:([\s\S]*?)\]$/i);
+    if (qrMatch) {
+      const qrValue = qrMatch[1].replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => String(resolvePath(data, key)));
+      chunks.push(...qrCommands(qrValue));
+      continue;
+    }
+    const expanded = token.replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => {
+      const value = resolvePath(data, key);
+      if (value && typeof value === 'object') return JSON.stringify(value);
+      return String(value);
+    });
+    chunks.push(encoder.encode(expanded));
+  }
+  chunks.push(bytes(ESC, 0x45, 0, GS, 0x21, 0, ESC, 0x61, 0, 10, 10, 10, GS, 0x56, 0x00));
+  return concat(chunks);
+}
+
+export class PrinterDriver {
+  constructor({ onStatus = () => {} } = {}) {
+    this.onStatus = onStatus;
+    this.mode = null;
+    this.device = null;
+    this.characteristic = null;
+    this.usbEndpoint = null;
+    this.usbInterface = null;
+    this.bleService = localStorage.getItem('printlink.bleService') || DEFAULTS.bleService;
+    this.bleCharacteristic = localStorage.getItem('printlink.bleCharacteristic') || DEFAULTS.bleCharacteristic;
+  }
+
+  get connected() { return Boolean(this.mode && this.mode !== 'rawbt'); }
+  get name() { return this.device?.name || (this.mode === 'bluetooth' ? 'Impresora Bluetooth' : this.mode === 'usb' ? 'Impresora USB' : '—'); }
+
+  async connectBluetooth() {
+    if (!navigator.bluetooth) throw new Error('Web Bluetooth no está disponible en este navegador. Prueba Chrome o Edge en HTTPS.');
+    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [this.bleService] });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(this.bleService);
+    const characteristic = await service.getCharacteristic(this.bleCharacteristic);
+    this.device = device;
+    this.characteristic = characteristic;
+    this.mode = 'bluetooth';
+    this.onStatus('connected', this.name);
+    device.addEventListener('gattserverdisconnected', () => {
+      if (this.device === device) { this.mode = null; this.characteristic = null; this.onStatus('disconnected', '—'); }
+    });
+    return this.name;
+  }
+
+  async connectUsb() {
+    if (!navigator.usb) throw new Error('WebUSB no está disponible en este navegador. Prueba Chrome o Edge en HTTPS.');
+    const device = await navigator.usb.requestDevice({ filters: [] });
+    await device.open();
+    if (!device.configuration) await device.selectConfiguration(1);
+    let endpoint;
+    let iface;
+    for (const configuration of device.configuration.interfaces) {
+      for (const alternate of configuration.alternates) {
+        const outEndpoint = alternate.endpoints.find(item => item.direction === 'out');
+        if (outEndpoint) { endpoint = outEndpoint; iface = configuration; break; }
+      }
+      if (endpoint) break;
+    }
+    if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
+    await device.claimInterface(iface.interfaceNumber);
+    this.device = device;
+    this.usbEndpoint = endpoint.endpointNumber;
+    this.usbInterface = iface.interfaceNumber;
+    this.mode = 'usb';
+    this.onStatus('connected', this.name);
+    return this.name;
+  }
+
+  async print(template, data = {}) {
+    const payload = renderEscPos(template, data);
+    if (this.mode === 'bluetooth') return this.writeBluetooth(payload);
+    if (this.mode === 'usb') return this.writeUsb(payload);
+    throw new Error('Conecta una impresora Bluetooth o USB, o usa RawBT en Android.');
+  }
+
+  async writeBluetooth(payload) {
+    const characteristic = this.characteristic;
+    if (!characteristic) throw new Error('La impresora Bluetooth se desconectó.');
+    const write = characteristic.writeValueWithoutResponse?.bind(characteristic) || characteristic.writeValue.bind(characteristic);
+    const chunkSize = characteristic.properties?.writeWithoutResponse ? 180 : 20;
+    for (let offset = 0; offset < payload.length; offset += chunkSize) {
+      await write(payload.slice(offset, offset + chunkSize));
+      if (offset + chunkSize < payload.length) await new Promise(resolve => setTimeout(resolve, 12));
+    }
+  }
+
+  async writeUsb(payload) {
+    if (!this.device?.opened) throw new Error('La impresora USB se desconectó.');
+    for (let offset = 0; offset < payload.length; offset += 512) {
+      const result = await this.device.transferOut(this.usbEndpoint, payload.slice(offset, offset + 512));
+      if (result.status !== 'ok') throw new Error(`Error de envío USB: ${result.status}`);
+    }
+  }
+
+  async printViaRawBT(template, data = {}) {
+    const payload = renderEscPos(template, data);
+    let binary = '';
+    for (let i = 0; i < payload.length; i += 0x8000) binary += String.fromCharCode(...payload.subarray(i, i + 0x8000));
+    const base64 = btoa(binary);
+    this.onStatus('rawbt', 'RawBT');
+    location.href = `rawbt:base64,${base64}`;
+  }
+
+  async disconnect() {
+    if (this.device?.gatt?.connected) this.device.gatt.disconnect();
+    if (this.mode === 'usb' && this.device?.opened) {
+      try { await this.device.releaseInterface(this.usbInterface); } catch {}
+      try { await this.device.close(); } catch {}
+    }
+    this.device = null;
+    this.characteristic = null;
+    this.mode = null;
+    this.onStatus('disconnected', '—');
+  }
+}
