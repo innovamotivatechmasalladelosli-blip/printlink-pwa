@@ -230,6 +230,17 @@ Pedido #{{numero}}
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="integrationDialog" class="web-integration-dialog" aria-labelledby="integrationTitle">
+    <div class="integration-content">
+      <div class="pane-head"><div><div><h2 id="integrationTitle">Integrar sitio web</h2><p>Proyecto: <strong id="integrationProjectName"></strong></p></div></div><button class="btn small" id="integrationCloseBtn" type="button">Cerrar</button></div>
+      <div class="disclaimer">Autoriza solo los sitios que controlas. Cualquier clic de un origen autorizado puede generar y enviar un ticket con los datos que ese sitio transmita. La autorización se guarda solo en este dispositivo y no se incluye al compartir el proyecto.</div>
+      <div class="field integration-origin-field"><label for="integrationOrigins">Orígenes HTTPS autorizados · uno por línea</label><textarea id="integrationOrigins" rows="3" spellcheck="false" placeholder="https://tienda.ejemplo.com"></textarea><span class="hint">Usa el origen exacto, sin ruta (por ejemplo <code>https://tienda.ejemplo.com</code>). Puedes incluir hasta 10. HTTP solo se permite en localhost durante desarrollo.</span></div>
+      <div class="toolbar integration-save-row"><span class="hint" id="integrationStatus" aria-live="polite"></span><button class="btn primary" id="integrationSaveBtn" type="button">Guardar orígenes</button></div>
+      <div class="field integration-artifact-field"><label for="integrationCode">SDK y código base para el botón del sitio</label><textarea id="integrationCode" rows="15" spellcheck="false" readonly></textarea><button class="btn small" id="copyIntegrationCodeBtn" type="button">Copiar código base</button></div>
+      <div class="field integration-artifact-field"><label for="integrationPrompt">Instrucciones para Antigravity, Claude Code o ChatGPT/Codex (OpenAI)</label><textarea id="integrationPrompt" rows="7" spellcheck="false" readonly></textarea><button class="btn small" id="copyIntegrationPromptBtn" type="button">Copiar instrucciones para IA</button></div>
+      <p class="hint">Para un botón, envía el pedido desde su clic. Para eventos automáticos, abre PrintLink primero con <code>PrintLink.open()</code> desde un clic y deja esa ventana abierta con la impresora conectada. No uses <code>noopener</code> ni <code>noreferrer</code> en la ventana puente. <code>sent=true</code> confirma aceptación del transporte, no una impresión física.</p>
+    </div>
+  </dialog>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

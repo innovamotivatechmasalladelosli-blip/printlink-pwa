@@ -69,15 +69,18 @@ const manager = new ProjectManager();
 const project = manager.upsert({
   name: 'Pedidos',
   source: { type: 'manual', url: '' },
+  integration: { allowedOrigins: ['https://shop.example'] },
   template: '{{numero}}',
   mapping: { mode: 'visual', fields: [{ target: 'numero', path: 'order.id', transform: 'number', fallback: '' }] }
 });
 assert.equal(project.mapping.fields[0].path, 'order.id');
+assert.deepEqual(project.integration.allowedOrigins, ['https://shop.example']);
 const shareUrl = manager.makeShareUrl(project.id);
 const encoded = new URL(shareUrl).searchParams.get('import');
 const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - encoded.length % 4) % 4);
 const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), char => char.charCodeAt(0))));
 assert.equal(payload.project.mapping.fields[0].target, 'numero');
+assert.equal(payload.project.integration, undefined, 'un enlace compartido no autoriza orígenes del dispositivo original');
 
 store.set('printlink.projects.v1', JSON.stringify([{ name: 'Proyecto anterior', source: { type: 'manual' }, template: '{{titulo}}' }]));
 const legacyManager = new ProjectManager();
@@ -130,6 +133,7 @@ const imported = await importManager.importFromLocation();
 assert.equal(imported.name, project.name, 'importa el proyecto compartido');
 assert.notEqual(imported.id, project.id, 'la importación crea una copia independiente');
 assert.equal(imported.mapping.fields[0].target, 'numero', 'la copia conserva su mapeo');
+assert.deepEqual(imported.integration.allowedOrigins, [], 'la importación no hereda la allowlist local');
 assert.equal(location.search, '', 'limpia el enlace de importación de la barra de direcciones');
 
 console.log('OK: mapeo visual, validación, persistencia, compatibilidad de proyectos y enlaces.');

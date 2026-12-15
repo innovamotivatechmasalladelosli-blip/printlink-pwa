@@ -57,12 +57,12 @@ class DevToolsPage {
     });
   }
 
-  async evaluate(expression) {
+  async evaluate(expression, userGesture = true) {
     const response = await this.call('Runtime.evaluate', {
       expression,
       awaitPromise: true,
       returnByValue: true,
-      userGesture: true
+      userGesture
     });
     if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
     return response.result?.value;
@@ -79,10 +79,14 @@ class DevToolsPage {
 }
 
 try {
-  const [httpPort, debugPort] = await Promise.all([freePort(), freePort()]);
+  const [httpPort, sitePort, debugPort] = await Promise.all([freePort(), freePort(), freePort()]);
   const server = spawn('python3', ['-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', repo], { stdio: 'ignore' });
-  processes.push(server);
-  await waitFor('servidor local', async () => (await fetch(`http://127.0.0.1:${httpPort}/`)).ok);
+  const siteServer = spawn('python3', ['-m', 'http.server', String(sitePort), '--bind', '127.0.0.1', '--directory', repo], { stdio: 'ignore' });
+  processes.push(server, siteServer);
+  await Promise.all([
+    waitFor('servidor PrintLink', async () => (await fetch(`http://127.0.0.1:${httpPort}/`)).ok),
+    waitFor('servidor del sitio externo', async () => (await fetch(`http://127.0.0.1:${sitePort}/tests/fixtures/ai-site.html`)).ok)
+  ]);
 
   const chromium = spawn(process.env.CHROMIUM_PATH || 'chromium', [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
@@ -150,7 +154,20 @@ try {
   assert.equal(await page.evaluate('window.__sseControlWorks'), true, 'el ajuste SSE solo aparece al elegir ese tipo de fuente');
   await waitFor('proyecto creado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador'"));
   assert.equal(await page.evaluate("document.querySelector('.app').classList.contains('project-editor-open')"), false, 'guardar restaura el modo normal');
+  await page.evaluate("document.querySelector('.project-more summary').click(); document.querySelector('[data-action=integration]').click()");
+  await page.waitForSelector('#integrationDialog[open]');
+  assert.match(await page.evaluate("document.querySelector('#integrationCode').value"), /printlink-sdk\.js/);
+  assert.match(await page.evaluate("document.querySelector('#integrationCode').value"), /button\.disabled = true/, 'el código base evita dobles clics durante el envío');
+  assert.match(await page.evaluate("document.querySelector('#integrationPrompt').value"), /ChatGPT\/Codex/);
+  assert.match(await page.evaluate("document.querySelector('#integrationPrompt').value"), /OpenAI/);
+  assert.match(await page.evaluate("document.querySelector('#integrationPrompt').value"), /PrintLink\.open/, 'las instrucciones soportan eventos del sitio con apertura previa del popup');
+  await page.evaluate(`(() => {
+    document.querySelector('#integrationOrigins').value = ${JSON.stringify(`http://127.0.0.1:${sitePort}`)};
+    document.querySelector('#integrationSaveBtn').click();
+  })()`);
   const original = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
+  assert.deepEqual(original.integration.allowedOrigins, [`http://127.0.0.1:${sitePort}`], 'guarda el origen local exacto del sitio externo');
+  await page.evaluate("document.querySelector('#integrationCloseBtn').click()");
   assert.equal(original.source.type, 'manual');
   assert.match(original.template, /Pedido/);
 
@@ -166,6 +183,7 @@ try {
   const edited = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
   assert.equal(edited.createdAt, original.createdAt, 'editar mantiene la fecha de creación');
   assert.ok(Date.parse(edited.updatedAt) >= Date.parse(original.updatedAt), 'editar actualiza la fecha de modificación');
+  assert.deepEqual(edited.integration.allowedOrigins, original.integration.allowedOrigins, 'editar conserva la autorización web');
 
   await page.evaluate("document.querySelector('.project-more summary').click()");
   assert.equal(await page.evaluate("document.querySelector('.project-more').open"), true, 'las acciones secundarias se agrupan en Más');
@@ -176,6 +194,7 @@ try {
   assert.deepEqual(duplicate.source, edited.source, 'la copia conserva la fuente');
   assert.deepEqual(duplicate.mapping, edited.mapping, 'la copia conserva el mapeo');
   assert.equal(duplicate.template, edited.template, 'la copia conserva la plantilla');
+  assert.deepEqual(duplicate.integration.allowedOrigins, [], 'la copia no hereda orígenes autorizados');
   assert.notEqual(duplicate.id, edited.id, 'la copia recibe un identificador distinto');
   assert.equal(await page.evaluate("document.querySelector('#activeCount').textContent"), '0', 'duplicar no inicia conectores');
   await page.evaluate("window.confirm = () => true; [...document.querySelectorAll('.project-row')].find(row => row.textContent.includes('(copia)')).querySelector('[data-action=delete]').click()");
@@ -192,6 +211,8 @@ try {
   await page.navigate(shareUrl);
   await waitFor('importación guardada', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 2"));
   assert.equal(await page.evaluate('location.search'), '', 'el enlace de importación se limpia tras guardarlo');
+  const sharedCopy = await page.evaluate(`JSON.parse(localStorage.getItem('printlink.projects.v1')).find(project => project.id !== ${JSON.stringify(edited.id)})`);
+  assert.deepEqual(sharedCopy.integration.allowedOrigins, [], 'el enlace compartido no transmite la allowlist local');
   await page.evaluate("window.confirm = () => true; document.querySelector('.project-more summary').click(); document.querySelector('.project-row [data-action=delete]').click()");
   await waitFor('eliminación de la copia', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 1"));
   assert.equal(await page.evaluate("document.querySelector('.project-info strong').textContent"), 'Prueba navegador editada', 'eliminar la copia conserva el proyecto original editado');
@@ -207,6 +228,28 @@ try {
   await waitFor('evento procesado', async () => await page.evaluate("document.querySelector('#eventsCount').textContent === '1' && document.querySelector('#ticketPreview').textContent.includes('INV-82')"));
   assert.match(await page.evaluate("document.querySelector('#console').textContent"), /no se imprimió porque no hay impresora conectada/);
   assert.equal(await page.evaluate("document.querySelector('#printedCount').textContent"), '0', 'sin hardware no afirma envíos ni impresión física');
+  await page.navigate(`http://127.0.0.1:${sitePort}/tests/fixtures/ai-site.html`);
+  await page.evaluate(`new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = ${JSON.stringify(`http://127.0.0.1:${httpPort}/printlink-sdk.js`)}; script.onload = resolve; script.onerror = reject; document.head.append(script); })`);
+  assert.equal(await page.evaluate('location.origin'), `http://127.0.0.1:${sitePort}`, 'el botón vive en un origen distinto a PrintLink');
+  const opened = await page.evaluate(`new Promise((resolve, reject) => {
+    const button = document.querySelector('#connect-printlink');
+    button.addEventListener('click', () => {
+      try { resolve(window.PrintLink.open({ appUrl: ${JSON.stringify(`http://127.0.0.1:${httpPort}/`)} })); }
+      catch (error) { reject(error); }
+    }, { once: true });
+    button.click();
+  })`);
+  assert.deepEqual(opened, { opened: true }, 'el clic de usuario abre PrintLink antes de que lleguen eventos automáticos');
+  const bridgeResult = await page.evaluate(`new Promise((resolve, reject) => {
+    window.addEventListener('order:created', event => window.PrintLink.send({ appUrl: ${JSON.stringify(`http://127.0.0.1:${httpPort}/`)}, projectId: ${JSON.stringify(original.id)}, event: { order: event.detail.order }, focus: false }).then(resolve, reject), { once: true });
+    setTimeout(() => window.dispatchEvent(new CustomEvent('order:created', { detail: { order: { id: 'WEB-104' } } })), 500);
+  })`, false);
+  assert.equal(bridgeResult.processed, true, 'PrintLink procesó el evento enviado por el SDK');
+  assert.equal(bridgeResult.sent, false, 'sin hardware el acuse no afirma envío físico');
+  assert.match(bridgeResult.message, /conecta una impresora/);
+  await page.evaluate("window.open('', 'printlink-web-bridge')?.close()");
+  await page.navigate(`http://127.0.0.1:${httpPort}/`);
+  await page.waitForSelector('.project-row');
 
   await page.evaluate(`(() => {
     document.querySelector('[data-tab=projects]').click();
@@ -289,7 +332,7 @@ try {
   assert.equal(await page.evaluate("document.querySelector('#printerStatusTop').textContent.includes('desconectada')"), true);
   assert.deepEqual(page.exceptions, [], `sin excepciones de navegador: ${page.exceptions.join('; ')}`);
   socket.close();
-  console.log('OK: Chromium probó portada, crear/editar/compartir/importar/eliminar copia, controles REST/SSE/manual, entrada manual, mapeo visual y script, diseñador/QR/ancho, rechazo sin impresora y viewport móvil; sin impresión física afirmada.');
+  console.log('OK: Chromium probó proyectos y allowlists locales, privacidad al compartir, diálogo para IA, SDK cross-origin, apertura por clic y evento web/acuse dinámico, entradas manuales, mapeo, diseñador, rechazo sin impresora y viewport móvil; sin impresión física afirmada.');
 } finally {
   for (const child of processes) {
     if (child.exitCode !== null) continue;

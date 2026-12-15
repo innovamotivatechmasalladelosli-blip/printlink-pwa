@@ -1,4 +1,5 @@
 import { normalizeMapping } from './data-mapper.js';
+import { normalizeAllowedOrigins } from './web-bridge.js';
 
 const STORAGE_KEY = 'printlink.projects.v1';
 const ALLOWED_TRIGGERS = new Set(['rest', 'sse', 'websocket', 'manual']);
@@ -21,6 +22,7 @@ function normalizeProject(input) {
   const url = String(source.url ?? '').trim();
   const eventName = String(source.eventName ?? '').trim();
   const intervalMs = Math.min(3_600_000, Math.max(5_000, Number(source.intervalMs) || 15_000));
+  const allowedOrigins = normalizeAllowedOrigins(input.integration?.allowedOrigins);
   if (!name) throw new Error('El proyecto necesita un nombre.');
   if (type !== 'manual' && !url) throw new Error('Agrega la URL de la fuente.');
   if (type === 'sse' && eventName && !/^[A-Za-z0-9_.-]{1,80}$/.test(eventName)) throw new Error('El nombre del evento SSE solo puede incluir letras, números, punto, guion y guion bajo.');
@@ -37,6 +39,7 @@ function normalizeProject(input) {
     })(),
     name,
     source: { type, url, eventName: type === 'sse' ? eventName : '', intervalMs, emitInitial: type === 'rest' && Boolean(source.emitInitial) },
+    integration: { allowedOrigins },
     template: String(input.template ?? '{{titulo}}\n{{numero}}\n{{fecha}}').slice(0, 6000),
     mapping: normalizeMapping(input.mapping),
     createdAt: normalizeTimestamp(input.createdAt, new Date().toISOString()),

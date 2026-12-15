@@ -3,12 +3,14 @@ import { ConnectorEngine } from './connector-engine.js';
 import { PrinterDriver } from './printer-driver.js';
 import { DocumentDesigner } from './document-designer.js';
 import { applyMapping, DEFAULT_SAMPLE_JSON, DEFAULT_SCRIPT, listSamplePaths, normalizeMapping } from './data-mapper.js';
+import { installWebBridge, normalizeAllowedOrigins } from './web-bridge.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const toastNode = $('#toast');
 let toastTimer;
 let editingId = null;
+let integrationProjectId = null;
 let rawBtActive = false;
 let designer = null;
 let eventsProcessed = 0;
@@ -107,6 +109,12 @@ const engine = new ConnectorEngine({
     else connectorStates.set(id, status);
     updateConnectorSummary();
   }
+});
+
+installWebBridge({
+  getProject: id => projectManager.get(id),
+  onEvent: (event, project) => handleEvent(event, project),
+  onLog: (message, kind) => log(message, kind)
 });
 
 function updateConnectorSummary() {
@@ -219,6 +227,7 @@ function renderProjects() {
     const moreMenu = document.createElement('div');
     moreMenu.className = 'project-more-menu';
     moreMenu.append(
+      actionButton('Integrar sitio web', 'integration', project.id, 'small'),
       actionButton('Compartir', 'share', project.id, 'small'),
       actionButton('Duplicar', 'duplicate', project.id, 'small'),
       actionButton('Eliminar', 'delete', project.id, 'small danger')
@@ -474,7 +483,7 @@ function dataForEvent(event) {
 async function handleEvent(event, project, { allowRawBt = false } = {}) {
   let mappedEvent;
   try { mappedEvent = await applyMapping(event, project.mapping); }
-  catch (error) { log(`Error de mapeo en ${project.name}: ${error.message}`, 'error'); return false; }
+  catch (error) { log(`Error de mapeo en ${project.name}: ${error.message}`, 'error'); return { processed: false, sent: false, message: error.message }; }
   const data = dataForEvent(mappedEvent);
   eventsProcessed += 1;
   updateCounters();
@@ -482,20 +491,24 @@ async function handleEvent(event, project, { allowRawBt = false } = {}) {
   const rawBtAllowedHere = allowRawBt && rawBtActive;
   if (!driver.connected && !rawBtAllowedHere) {
     log(`Evento de ${project.name} procesado; no se imprimió porque no hay impresora conectada.`, 'info');
-    return true;
+    return { processed: true, sent: false, message: 'Evento procesado; conecta una impresora en PrintLink para enviar el ticket.' };
   }
   try {
     if (rawBtAllowedHere) {
       log(`Solicitud de traspaso a RawBT iniciada para ${project.name}; confirma el resultado en RawBT.`, 'info');
       await enqueuePrint(() => driver.printViaRawBT(project.template, data));
-      return true;
+      return { processed: true, sent: false, message: 'Traspaso iniciado en RawBT; confirma la recepción en esa app.' };
     }
     await enqueuePrint(() => driver.print(project.template, data));
     ticketsSent += 1;
     updateCounters();
     log(`El transporte ${driver.name} aceptó el envío de ${project.name}; no confirma la impresión física.`, 'ok');
-  } catch (error) { log(`Error de impresión: ${error.message}`, 'error'); toast(error.message); }
-  return true;
+    return { processed: true, sent: true, message: 'El transporte aceptó el envío; PrintLink no confirma la impresión física.' };
+  } catch (error) {
+    log(`Error de impresión: ${error.message}`, 'error');
+    toast(error.message);
+    return { processed: true, sent: false, message: error.message };
+  }
 }
 
 function switchTab(tab) {
@@ -567,7 +580,8 @@ $('#projectForm').addEventListener('submit', event => {
         emitInitial: $('#processInitialRead').checked
       },
       mapping: readMappingForm(),
-      template: $('#ticketTemplate').value
+      template: $('#ticketTemplate').value,
+      integration: projectManager.get(editingId)?.integration
     });
     if (wasRunning) {
       engine.stop(project.id);
@@ -585,6 +599,102 @@ $('#projectForm').addEventListener('submit', event => {
 $('#cancelEditBtn').addEventListener('click', closeProjectEditor);
 $('#projectsBackBtn').addEventListener('click', closeProjectEditor);
 $('#newProjectBtn').addEventListener('click', () => openProjectEditor());
+
+function integrationAppUrl() {
+  const url = new URL('./', location.href);
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
+function refreshIntegrationArtifacts(project) {
+  const appUrl = integrationAppUrl();
+  const sdkUrl = new URL('printlink-sdk.js', appUrl).href;
+  const code = [
+    `<script src="${sdkUrl}"></script>`,
+    '<script>',
+    '(() => {',
+    "  const button = document.querySelector('#print-ticket');",
+    "  if (!button) throw new Error('No se encontró el botón #print-ticket.');",
+    '  let pending = false;',
+    "  button.addEventListener('click', async () => {",
+    '    if (pending) return;',
+    '    pending = true;',
+    '    const wasDisabled = button.disabled;',
+    '    button.disabled = true;',
+    '    try {',
+    '      const currentOrder = getCurrentOrder(); // Conectar con los datos reales de este sitio.',
+    '      const result = await window.PrintLink.send({',
+    `        appUrl: ${JSON.stringify(appUrl)},`,
+    `        projectId: ${JSON.stringify(project.id)},`,
+    '        event: { order: currentOrder }',
+    '      });',
+    "      if (!result.processed) throw new Error(result.message || 'PrintLink no procesó el evento.');",
+    '      if (!result.sent) console.info(result.message); // El evento se procesó, pero no se envió a impresora.',
+    '    } catch (error) {',
+    "      console.error('No se pudo enviar el ticket a PrintLink:', error);",
+    '      // Muestra el error en la interfaz del sitio.',
+    '    } finally {',
+    '      pending = false;',
+    '      button.disabled = wasDisabled;',
+    '    }',
+    '  });',
+    '})();',
+    '</script>'
+  ].join('\n');
+  const origins = project.integration?.allowedOrigins || [];
+  const prompt = `Prompt para Antigravity, Claude Code o ChatGPT/Codex (OpenAI): implementa la integración de este sitio con PrintLink usando el SDK oficial ${sdkUrl}. Proyecto PrintLink: ${project.name} (ID ${project.id}). La URL de la app es ${appUrl}. Origen(es) que deben autorizarse dentro de PrintLink: ${origins.length ? origins.join(', ') : '[agregar aquí el origen HTTPS exacto de este sitio]'}.\n\nInspecciona cómo se generan o reciben pedidos en el sitio. Si existe un botón para generar/entregar el ticket, conecta su clic al objeto real del pedido y llama a window.PrintLink.send({ appUrl: ${JSON.stringify(appUrl)}, projectId: ${JSON.stringify(project.id)}, event: { order: <pedido actual> } }). Si el sitio ya emite un evento real de pedido, conecta ese evento existente sin inventar nombres ni interceptar APIs: añade un botón explícito de “Abrir PrintLink” cuyo clic llame a window.PrintLink.open({ appUrl: ${JSON.stringify(appUrl)} }), y desde el listener del evento llama a send con el payload variable y focus: false. Mantén PrintLink abierto en esa ventana y conecta allí la impresora; el navegador puede bloquear ventanas abiertas desde eventos automáticos. Evita tickets duplicados desactivando el botón mientras una promesa está pendiente y restableciendo su estado anterior en finally. Conserva el flujo actual del sitio, no hardcodees datos de ejemplo, no añadas backend/webhook y muestra errores al usuario. Envía solo los campos necesarios para el mapeo; no mandes claves ni secretos. Un resultado sent=true significa que el transporte aceptó los datos, no confirma impresión física.`;
+  $('#integrationCode').value = code;
+  $('#integrationPrompt').value = prompt;
+  $('#integrationStatus').textContent = origins.length
+    ? `Orígenes guardados: ${origins.join(', ')}`
+    : 'Primero agrega y guarda el origen HTTPS exacto del sitio; mientras no esté autorizado PrintLink rechazará sus eventos.';
+}
+
+function openIntegrationDialog(project) {
+  integrationProjectId = project.id;
+  $('#integrationProjectName').textContent = project.name;
+  $('#integrationOrigins').value = (project.integration?.allowedOrigins || []).join('\n');
+  refreshIntegrationArtifacts(project);
+  $('#integrationDialog').showModal();
+}
+
+async function copyIntegrationText(selector) {
+  const field = $(selector);
+  try {
+    await navigator.clipboard.writeText(field.value);
+    toast('Contenido copiado.');
+  } catch {
+    field.focus();
+    field.select();
+    toast('Seleccioné el contenido; cópialo desde el portapapeles del dispositivo.');
+  }
+}
+
+$('#integrationSaveBtn').addEventListener('click', () => {
+  const current = projectManager.get(integrationProjectId);
+  if (!current) return toast('No se encontró el proyecto de integración.');
+  try {
+    const project = projectManager.upsert({
+      ...current,
+      integration: { allowedOrigins: normalizeAllowedOrigins($('#integrationOrigins').value) }
+    });
+    $('#integrationOrigins').value = project.integration.allowedOrigins.join('\n');
+    refreshIntegrationArtifacts(project);
+    log(`Orígenes de integración web guardados para ${project.name}.`, 'ok');
+    toast('Autorización web guardada en este dispositivo.');
+  } catch (error) {
+    $('#integrationStatus').textContent = error.message;
+    toast(error.message);
+  }
+});
+$('#copyIntegrationCodeBtn').addEventListener('click', () => copyIntegrationText('#integrationCode'));
+$('#copyIntegrationPromptBtn').addEventListener('click', () => copyIntegrationText('#integrationPrompt'));
+$('#integrationCloseBtn').addEventListener('click', () => $('#integrationDialog').close());
+$('#integrationDialog').addEventListener('click', event => {
+  if (event.target === $('#integrationDialog')) $('#integrationDialog').close();
+});
+
 $('#projectList').addEventListener('click', async event => {
   if (event.target.closest('[data-create-project]')) return openProjectEditor();
   const button = event.target.closest('button[data-action]');
@@ -594,6 +704,7 @@ $('#projectList').addEventListener('click', async event => {
   if (!project) return;
   button.closest('.project-more')?.removeAttribute('open');
   if (action === 'edit') openProjectEditor(project);
+  if (action === 'integration') openIntegrationDialog(project);
   if (action === 'duplicate') {
     try {
       const copy = projectManager.upsert({

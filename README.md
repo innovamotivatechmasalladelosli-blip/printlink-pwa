@@ -6,6 +6,7 @@ PrintLink conecta fuentes de eventos con impresoras térmicas ESC/POS. Los proye
 
 - Consulta fuentes REST con GET y procesa eventos nuevos en respuestas JSON; también abre conexiones SSE y WebSocket desde el navegador.
 - Permite procesar un evento JSON pegado manualmente, aplicar el mismo mapeo y enviarlo a una impresora conectada.
+- Recibe pedidos desde botones o eventos de sitios autorizados mediante `printlink-sdk.js` y `postMessage`; cada llamada procesa los datos JSON actuales con el mapeo y ticket del proyecto.
 - Guarda proyectos en `localStorage` e importa/exporta su configuración mediante un enlace.
 - Permite duplicar un proyecto para preparar una variante; la copia queda desconectada hasta que el usuario la revise y la conecte.
 - Mapea rutas JSON a variables de ticket con transformaciones visuales o JavaScript estándar en un Web Worker aislado; el editor ofrece ayudas para cálculos, líneas y totales.
@@ -16,7 +17,9 @@ PrintLink conecta fuentes de eventos con impresoras térmicas ESC/POS. Los proye
 
 ## Lo que no ofrece este despliegue
 
-PrintLink es una app estática que se ejecuta en la pestaña abierta. No incluye un backend que reciba webhooks, una cola remota, autenticación de APIs, almacenamiento compartido entre dispositivos ni escritura de órdenes. REST/SSE/WebSocket deben ser accesibles desde el navegador y respetar CORS cuando aplique. Los conectores no siguen ejecutándose si se cierra la página o el sistema suspende el navegador.
+PrintLink es una app estática que se ejecuta en la ventana abierta. No incluye un backend que reciba webhooks, una cola remota, autenticación de APIs, almacenamiento compartido entre dispositivos ni escritura de órdenes. El SDK conecta un sitio abierto con un popup de PrintLink; no procesa en segundo plano y requiere autorizar el origen, conservar `window.opener` y conectar la impresora en esa misma ventana. REST/SSE/WebSocket deben ser accesibles desde el navegador y respetar CORS cuando aplique. Los conectores no siguen ejecutándose si se cierra la página o el sistema suspende el navegador.
+
+Para integrar un botón o evento web con Antigravity, Claude Code o ChatGPT/Codex (OpenAI), consulta [la guía de integración con sitios y asistentes de IA](docs/ai-site-integration.md). La IA modifica el código del sitio; PrintLink recibe los eventos localmente y no envía pedidos al proveedor de IA.
 
 La app no puede confirmar que una impresora terminó de imprimir físicamente. Bluetooth/USB/Serie informan que el navegador aceptó los datos; RawBT inicia un traspaso y su propia app muestra el resultado. Los transportes requieren una impresora ESC/POS o un puente que entienda ese lenguaje. Web Bluetooth no cubre Bluetooth clásico SPP; en escritorio, Web Serial puede usar SPP solo cuando el sistema lo presenta como un puerto. El perfil BLE, los tamaños de paquete y el protocolo ESC/POS dependen del modelo.
 
@@ -83,7 +86,7 @@ Utilidades disponibles: `get(obj, ruta, alternativo)`, `text(valor)`, `number(va
 npm test
 ```
 
-Las pruebas cubren mapeo, persistencia y migración, crear/editar/compartir/importar proyectos, lectura/deduplicación/cancelación REST, SSE nombrado, WebSocket, comandos ESC/POS y escrituras simuladas BLE/USB/Serie. Para recorrer los flujos de la interfaz en Chromium, ejecuta `npm run test:browser` (requiere `chromium` en PATH). Las pruebas simuladas validan estados y bytes aceptados por el transporte; no comprueban impresión física ni sustituyen una prueba con el modelo real.
+Las pruebas cubren mapeo, persistencia y migración, autorización/handshake anti-replay del puente web, crear/editar/compartir/importar proyectos, lectura/deduplicación/cancelación REST, SSE nombrado, WebSocket, comandos ESC/POS y escrituras simuladas BLE/USB/Serie. Para recorrer los flujos de la interfaz en Chromium, ejecuta `npm run test:browser` (requiere `chromium` en PATH). Las pruebas simuladas validan estados y bytes aceptados por el transporte; no comprueban impresión física ni sustituyen una prueba con el modelo real.
 
 ## Archivos principales
 
@@ -92,6 +95,7 @@ Las pruebas cubren mapeo, persistencia y migración, crear/editar/compartir/impo
 - `project-manager.js`: persistencia e importación/exportación local.
 - `connector-engine.js`: REST, SSE, WebSocket y sonda de diagnóstico.
 - `data-mapper.js`, `connector-mapping.css`: mapeo declarativo, scripts aislados y editor.
+- `web-bridge.js`, `printlink-sdk.js`: validación local de origen/sesión y SDK de navegador para eventos desde sitios externos.
 - `printer-driver.js`: comandos ESC/POS, perfiles BLE, WebUSB, Web Serial y RawBT.
 - `document-designer.js`, `document-designer.css`: diseñador y vista previa del papel.
 - `sw.js`: shell offline de la PWA.
