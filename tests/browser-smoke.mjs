@@ -107,7 +107,11 @@ try {
   await page.navigate(`http://127.0.0.1:${httpPort}/`);
   await page.evaluate('localStorage.clear(); location.reload()');
   await page.waitForSelector('.empty strong');
+  assert.equal(await page.evaluate("document.querySelector('.section.active').id"), 'tab-projects', 'abre directamente en Tus proyectos');
+  assert.equal(await page.evaluate("document.querySelector('#projectsPageHead h2').textContent"), 'Tus proyectos');
+  assert.equal(await page.evaluate("document.querySelector('#newProjectBtn').textContent.includes('Crear proyecto')"), true, 'el CTA de crear queda en la cabecera');
   assert.equal(await page.evaluate("document.querySelector('.empty strong').textContent"), 'Todavía no tienes proyectos');
+  assert.equal(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"), '#c7ee70', 'la interfaz aplica el tema oscuro mate con acento mineral');
 
   await page.evaluate("document.querySelector('#newProjectBtn').click()");
   await page.waitForSelector('#editorCard:not([hidden])');
@@ -118,10 +122,14 @@ try {
     type.dispatchEvent(new Event('change', { bubbles: true }));
     const sseEvent = document.querySelector('#sseEventField');
     const sseControlShown = !sseEvent.classList.contains('hidden');
+    const rest = document.querySelector('#triggerType');
+    rest.value = 'rest';
+    rest.dispatchEvent(new Event('change', { bubbles: true }));
+    const restControlsShown = !document.querySelector('#intervalField').classList.contains('hidden') && document.querySelector('#sourceUrl').required;
     document.querySelector('#sseEventName').value = 'order.created';
     type.value = 'manual';
     type.dispatchEvent(new Event('change', { bubbles: true }));
-    window.__sseControlWorks = sseControlShown && sseEvent.classList.contains('hidden');
+    window.__sseControlWorks = sseControlShown && sseEvent.classList.contains('hidden') && restControlsShown && !document.querySelector('#sourceUrl').required;
     const numberPath = document.querySelectorAll('.mapping-path')[1];
     numberPath.value = 'order.id';
     const template = document.querySelector('#ticketTemplate');
@@ -156,6 +164,9 @@ try {
   await page.navigate(shareUrl);
   await waitFor('importación guardada', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 2"));
   assert.equal(await page.evaluate('location.search'), '', 'el enlace de importación se limpia tras guardarlo');
+  await page.evaluate("window.confirm = () => true; document.querySelector('.project-row [data-action=delete]').click()");
+  await waitFor('eliminación de la copia', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 1"));
+  assert.equal(await page.evaluate("document.querySelector('.project-info strong').textContent"), 'Prueba navegador editada', 'eliminar la copia conserva el proyecto original editado');
 
   await page.evaluate(`(() => {
     document.querySelector('[data-tab=monitor]').click();
@@ -186,13 +197,51 @@ try {
     try { return JSON.parse(document.querySelector('#mappingPreview').textContent).numero === 'T-1'; }
     catch { return false; }
   })()`));
+  await waitFor('fin del diagnóstico JavaScript', async () => await page.evaluate("!document.querySelector('#testMappingBtn').disabled"));
+
+  await page.evaluate(`(() => {
+    const mode = document.querySelector('#mappingMode');
+    mode.value = 'visual';
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('.mapping-target').value = 'visualCheck';
+    document.querySelector('.mapping-path').value = 'order.id';
+    document.querySelector('#mappingSample').value = '{"order":{"id":"V-17"}}';
+    document.querySelector('#testMappingBtn').click();
+  })()`);
+  await waitFor('fin del diagnóstico visual', async () => await page.evaluate("!document.querySelector('#testMappingBtn').disabled"));
+  const visualOutput = await page.evaluate("document.querySelector('#mappingPreview').textContent");
+  assert.equal(JSON.parse(visualOutput).visualCheck, 'V-17', `salida del mapeo visual: ${visualOutput}`);
+
+  await page.evaluate(`(() => {
+    const template = document.querySelector('#ticketTemplate');
+    template.value = '[CENTER][B]PrintLink[/B][/CENTER]\\nPedido {{numero}}';
+    template.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#designerVariableSelect').value = 'qr';
+    document.querySelector('#designerCanvas').focus();
+    document.querySelector('#designerVariableBtn').click();
+    document.querySelector('#designerQrValue').value = 'https://ejemplo.test/ticket';
+    document.querySelector('#designerQrBtn').click();
+    document.querySelector('#designerDividerBtn').click();
+    const width = document.querySelector('#designerPaperWidth');
+    width.value = '80';
+    width.dispatchEvent(new Event('change', { bubbles: true }));
+    window.__designerTemplate = template.value;
+  })()`);
+  assert.equal(await page.evaluate("document.querySelector('#designerCanvas').dataset.paperWidth"), '80', 'el ancho elegido se refleja en el lienzo del diseñador');
+  assert.equal(await page.evaluate("localStorage.getItem('printlink.paperWidth')"), '80', 'el ancho de papel persiste localmente');
+  assert.match(await page.evaluate('window.__designerTemplate'), /\{\{qr\}\}/, 'el editor inserta variables de plantilla');
+  assert.match(await page.evaluate('window.__designerTemplate'), /\[QR:https:\/\/ejemplo\.test\/ticket\]/, 'el editor inserta un bloque de código QR');
+  assert.match(await page.evaluate('window.__designerTemplate'), /─{5,}/, 'el editor inserta un separador');
+  await page.evaluate("document.querySelector('#designerPrintBtn').click()");
+  await waitFor('rechazo visible de impresión sin destino', async () => await page.evaluate("document.querySelector('#console').textContent.includes('No hay') || document.querySelector('#toast').textContent.includes('impresora')"));
+  assert.equal(await page.evaluate("document.querySelector('#printedCount').textContent"), '0', 'sin dispositivo no cuenta envío ni afirma impresión');
 
   await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, 'la interfaz no desborda horizontalmente en viewport móvil');
   assert.equal(await page.evaluate("document.querySelector('#printerStatusTop').textContent.includes('desconectada')"), true);
   assert.deepEqual(page.exceptions, [], `sin excepciones de navegador: ${page.exceptions.join('; ')}`);
   socket.close();
-  console.log('OK: navegador real probó crear, editar, compartir, importar, entrada manual, mapeo script con arreglos y diseño móvil; sin impresión afirmada.');
+  console.log('OK: Chromium probó portada, crear/editar/compartir/importar/eliminar copia, controles REST/SSE/manual, entrada manual, mapeo visual y script, diseñador/QR/ancho, rechazo sin impresora y viewport móvil; sin impresión física afirmada.');
 } finally {
   for (const child of processes) {
     if (child.exitCode !== null) continue;
