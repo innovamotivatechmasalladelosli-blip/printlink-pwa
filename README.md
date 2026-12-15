@@ -7,6 +7,7 @@ PrintLink conecta un navegador con fuentes de eventos y una impresora térmica. 
 - Consulta fuentes REST con GET y procesa eventos nuevos en respuestas JSON; también abre conexiones SSE y WebSocket desde el navegador.
 - Permite procesar un evento JSON pegado manualmente, aplicar el mismo mapeo y enviarlo a una impresora conectada.
 - Guarda proyectos en `localStorage` e importa/exporta su configuración mediante un enlace.
+- Permite duplicar un proyecto para preparar una variante; la copia queda desconectada hasta que el usuario la revise y la conecte.
 - Mapea rutas JSON a variables de ticket con transformaciones visuales o un script en Web Worker aislado.
 - Diseña tickets ESC/POS y los transmite por Web Bluetooth, WebUSB o mediante el traspaso RawBT en Android.
 - Conserva la interfaz y el shell básico para uso sin conexión mediante una PWA.

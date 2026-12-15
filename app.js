@@ -209,10 +209,22 @@ function renderProjects() {
     actions.className = 'project-actions';
     actions.append(
       actionButton(engine.isRunning(project.id) ? '■ Detener' : project.source.type === 'manual' ? 'Manual' : '▷ Conectar', 'run', project.id, 'small'),
-      actionButton('Editar', 'edit', project.id, 'small'),
+      actionButton('Editar', 'edit', project.id, 'small')
+    );
+    const more = document.createElement('details');
+    more.className = 'project-more';
+    const moreSummary = document.createElement('summary');
+    moreSummary.className = 'btn small project-more-trigger';
+    moreSummary.textContent = 'Más';
+    const moreMenu = document.createElement('div');
+    moreMenu.className = 'project-more-menu';
+    moreMenu.append(
       actionButton('Compartir', 'share', project.id, 'small'),
+      actionButton('Duplicar', 'duplicate', project.id, 'small'),
       actionButton('Eliminar', 'delete', project.id, 'small danger')
     );
+    more.append(moreSummary, moreMenu);
+    actions.append(more);
     row.append(info, actions);
     list.append(row);
   }
@@ -229,6 +241,16 @@ function actionButton(text, action, id, className = 'small') {
   button.dataset.action = action;
   button.dataset.id = id;
   return button;
+}
+
+function nextCopyName(name, projects) {
+  const existingNames = new Set(projects.map(project => project.name.toLocaleLowerCase('es-MX')));
+  for (let copy = 1; copy < 10_000; copy += 1) {
+    const suffix = copy === 1 ? ' (copia)' : ` (copia ${copy})`;
+    const candidate = `${String(name).slice(0, 70 - suffix.length)}${suffix}`;
+    if (!existingNames.has(candidate.toLocaleLowerCase('es-MX'))) return candidate;
+  }
+  throw new Error('No se pudo crear un nombre único para la copia.');
 }
 
 function safeSourceLabel(value) {
@@ -570,7 +592,20 @@ $('#projectList').addEventListener('click', async event => {
   const { action, id } = button.dataset;
   const project = projectManager.get(id);
   if (!project) return;
+  button.closest('.project-more')?.removeAttribute('open');
   if (action === 'edit') openProjectEditor(project);
+  if (action === 'duplicate') {
+    try {
+      const copy = projectManager.upsert({
+        name: nextCopyName(project.name, projectManager.list()),
+        source: project.source,
+        mapping: project.mapping,
+        template: project.template
+      });
+      log(`Proyecto duplicado: ${copy.name}. La copia quedó desconectada.`, 'ok');
+      toast('Copia creada. Revisa su origen antes de conectarla.');
+    } catch (error) { toast(error.message); }
+  }
   if (action === 'delete') {
     if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
     try {

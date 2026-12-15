@@ -166,17 +166,32 @@ try {
   assert.equal(edited.createdAt, original.createdAt, 'editar mantiene la fecha de creación');
   assert.ok(Date.parse(edited.updatedAt) >= Date.parse(original.updatedAt), 'editar actualiza la fecha de modificación');
 
+  await page.evaluate("document.querySelector('.project-more summary').click()");
+  assert.equal(await page.evaluate("document.querySelector('.project-more').open"), true, 'las acciones secundarias se agrupan en Más');
+  await page.evaluate("document.querySelector('[data-action=duplicate]').click()");
+  await waitFor('copia de proyecto', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 2"));
+  const duplicate = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).find(project => project.name === 'Prueba navegador editada (copia)')");
+  assert.equal(duplicate.name, 'Prueba navegador editada (copia)');
+  assert.deepEqual(duplicate.source, edited.source, 'la copia conserva la fuente');
+  assert.deepEqual(duplicate.mapping, edited.mapping, 'la copia conserva el mapeo');
+  assert.equal(duplicate.template, edited.template, 'la copia conserva la plantilla');
+  assert.notEqual(duplicate.id, edited.id, 'la copia recibe un identificador distinto');
+  assert.equal(await page.evaluate("document.querySelector('#activeCount').textContent"), '0', 'duplicar no inicia conectores');
+  await page.evaluate("window.confirm = () => true; [...document.querySelectorAll('.project-row')].find(row => row.textContent.includes('(copia)')).querySelector('[data-action=delete]').click()");
+  await waitFor('limpieza de copia', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 1"));
+
   await page.evaluate(`Object.defineProperty(navigator, 'share', {
     configurable: true,
     value: async ({ url }) => { window.__sharedUrl = url; }
   });
+  document.querySelector('.project-more summary').click();
   document.querySelector('[data-action=share]').click()`);
   const shareUrl = await waitFor('enlace compartido', async () => await page.evaluate('window.__sharedUrl'));
   assert.ok(shareUrl.includes('?import='), 'genera un enlace de importación');
   await page.navigate(shareUrl);
   await waitFor('importación guardada', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 2"));
   assert.equal(await page.evaluate('location.search'), '', 'el enlace de importación se limpia tras guardarlo');
-  await page.evaluate("window.confirm = () => true; document.querySelector('.project-row [data-action=delete]').click()");
+  await page.evaluate("window.confirm = () => true; document.querySelector('.project-more summary').click(); document.querySelector('.project-row [data-action=delete]').click()");
   await waitFor('eliminación de la copia', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 1"));
   assert.equal(await page.evaluate("document.querySelector('.project-info strong').textContent"), 'Prueba navegador editada', 'eliminar la copia conserva el proyecto original editado');
 

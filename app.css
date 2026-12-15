@@ -233,8 +233,14 @@ code { color: #d2e99c; }
 .project-state[data-state="connected"] { border-color: rgba(167,219,114,.28); background: rgba(167,219,114,.08); color: var(--green); }
 .project-state[data-state="connecting"], .project-state[data-state="reconnecting"] { border-color: rgba(231,191,105,.27); background: rgba(231,191,105,.08); color: var(--amber); }
 .project-state[data-state="error"] { border-color: rgba(240,128,114,.27); background: rgba(240,128,114,.08); color: var(--red); }
-.project-actions { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+.project-actions { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: center; gap: 6px; }
 .project-actions .btn { min-width: 0; padding-inline: 6px; font-size: 10px; }
+.project-more { position: relative; }
+.project-more[open] { z-index: 6; }
+.project-more-trigger { min-width: 48px; list-style: none; }
+.project-more-trigger::-webkit-details-marker { display: none; }
+.project-more-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 7; display: grid; min-width: 148px; gap: 4px; padding: 6px; border: 1px solid rgba(177,196,168,.2); border-radius: 8px; background: rgba(25,31,25,.98); box-shadow: 0 10px 24px rgba(0,0,0,.38), inset 0 1px rgba(255,255,255,.05); backdrop-filter: blur(12px); }
+.project-more-menu .btn { width: 100%; justify-content: flex-start; }
 .project-actions [data-action="run"]:not(:disabled) { border-color: rgba(199,238,112,.34); background: rgba(199,238,112,.09); color: #d8edaa; box-shadow: inset 0 1px rgba(255,255,255,.035); }
 .project-actions [data-action="delete"] { border-color: transparent; background: transparent; color: #b68c83; box-shadow: none; }
 .project-actions [data-action="delete"]:hover { border-color: rgba(240,128,114,.3); background: rgba(240,128,114,.08); color: #f09a8d; }
@@ -342,7 +348,7 @@ code { color: #d2e99c; }
   .setup-step-head p { font-size: 9px; }
   .setup-intro { padding: 9px 10px; }
   .project-list { grid-template-columns: 1fr; }
-  .project-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .project-actions { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
   .project-actions .btn { min-height: 33px; font-size: 11px; }
   .editor-head { align-items: flex-start; }
   .editor-head .btn { flex: 0 0 auto; }
