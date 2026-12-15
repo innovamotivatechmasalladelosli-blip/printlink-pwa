@@ -2,6 +2,11 @@ const DEFAULTS = {
   bleService: '0000ae30-0000-1000-8000-00805f9b34fb',
   bleCharacteristic: '0000ae01-0000-1000-8000-00805f9b34fb'
 };
+const COMMON_BLE_SERVICES = [
+  '0000ae30-0000-1000-8000-00805f9b34fb',
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb'
+];
 const encoder = new TextEncoder();
 const ESC = 0x1b, GS = 0x1d;
 
@@ -15,6 +20,15 @@ function concat(chunks) {
 }
 function resolvePath(data, path) {
   return path.trim().split('.').reduce((value, key) => value == null ? '' : value[key], data) ?? '';
+}
+function normalizeUuid(value, label) {
+  const uuid = String(value ?? '').trim().toLowerCase();
+  if (!/^(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(uuid)) {
+    throw new Error(`${label} debe ser un UUID Bluetooth de 16, 32 o 128 bits.`);
+  }
+  if (uuid.length === 4) return `0000${uuid}-0000-1000-8000-00805f9b34fb`;
+  if (uuid.length === 8) return `${uuid}-0000-1000-8000-00805f9b34fb`;
+  return uuid;
 }
 
 function qrCommands(value) {
@@ -83,6 +97,20 @@ export class PrinterDriver {
   get connected() { return Boolean(this.mode && this.mode !== 'rawbt'); }
   get name() { return this.device?.name || (this.mode === 'bluetooth' ? 'Impresora Bluetooth' : this.mode === 'usb' ? 'Impresora USB' : '—'); }
 
+  setBleProfile(service, characteristic) {
+    if (this.connected) throw new Error('Desconecta la impresora antes de cambiar su perfil BLE.');
+    const nextService = normalizeUuid(service, 'El UUID del servicio');
+    const nextCharacteristic = normalizeUuid(characteristic, 'El UUID de la característica');
+    localStorage.setItem('printlink.bleService', nextService);
+    localStorage.setItem('printlink.bleCharacteristic', nextCharacteristic);
+    this.bleService = nextService;
+    this.bleCharacteristic = nextCharacteristic;
+  }
+
+  bluetoothOptionalServices() {
+    return [...new Set([...COMMON_BLE_SERVICES, this.bleService])];
+  }
+
   async availableDevices() {
     this.authorizedDevices.clear();
     const devices = [];
@@ -124,23 +152,13 @@ export class PrinterDriver {
       this.characteristic = characteristic;
       this.mode = 'bluetooth';
       this.onStatus('connected', this.name);
-      device.addEventListener('gattserverdisconnected', () => {
-        if (this.device === device) { this.mode = null; this.characteristic = null; this.onStatus('disconnected', '—'); }
-      });
+      this.watchBluetoothDisconnect(device);
       return this.name;
     }
     if (this.device === device && this.mode === 'usb' && device.opened) return this.name;
     await device.open();
     if (!device.configuration) await device.selectConfiguration(1);
-    let endpoint;
-    let iface;
-    for (const configuration of device.configuration.interfaces) {
-      for (const alternate of configuration.alternates) {
-        const outEndpoint = alternate.endpoints.find(item => item.direction === 'out');
-        if (outEndpoint) { endpoint = outEndpoint; iface = configuration; break; }
-      }
-      if (endpoint) break;
-    }
+    const { endpoint, iface } = this.findUsbOutput(device);
     if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
     await device.claimInterface(iface.interfaceNumber);
     this.device = device;
@@ -151,22 +169,46 @@ export class PrinterDriver {
     return this.name;
   }
 
+  findUsbOutput(device) {
+    for (const iface of device.configuration.interfaces) {
+      for (const alternate of iface.alternates) {
+        const endpoint = alternate.endpoints.find(item => item.direction === 'out');
+        if (endpoint) return { endpoint, iface };
+      }
+    }
+    return {};
+  }
+
+  watchBluetoothDisconnect(device) {
+    device.addEventListener('gattserverdisconnected', () => {
+      if (this.device === device) {
+        this.mode = null;
+        this.characteristic = null;
+        this.onStatus('disconnected', '—');
+      }
+    }, { once: true });
+  }
+
   async connectBluetooth() {
     if (!navigator.bluetooth) throw new Error('Web Bluetooth no está disponible en este navegador. Prueba Chrome o Edge en HTTPS.');
-    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [this.bleService] });
+    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: this.bluetoothOptionalServices() });
     if (this.device === device && this.mode === 'bluetooth' && device.gatt?.connected) return this.name;
     if (this.device && this.device !== device) await this.disconnect();
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(this.bleService);
-    const characteristic = await service.getCharacteristic(this.bleCharacteristic);
-    this.device = device;
-    this.characteristic = characteristic;
-    this.mode = 'bluetooth';
-    this.onStatus('connected', this.name);
-    device.addEventListener('gattserverdisconnected', () => {
-      if (this.device === device) { this.mode = null; this.characteristic = null; this.onStatus('disconnected', '—'); }
-    });
-    return this.name;
+    try {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(this.bleService);
+      const characteristic = await service.getCharacteristic(this.bleCharacteristic);
+      this.device = device;
+      this.characteristic = characteristic;
+      this.mode = 'bluetooth';
+      this.onStatus('connected', this.name);
+      this.watchBluetoothDisconnect(device);
+      return this.name;
+    } catch (error) {
+      if (device.gatt?.connected) device.gatt.disconnect();
+      if (error.name === 'NotFoundError') throw new Error(`No se encontró el servicio/característica ${this.bleService} / ${this.bleCharacteristic}. Revisa el perfil BLE del fabricante.`);
+      throw error;
+    }
   }
 
   async connectUsb() {
@@ -176,15 +218,7 @@ export class PrinterDriver {
     if (this.device && this.device !== device) await this.disconnect();
     await device.open();
     if (!device.configuration) await device.selectConfiguration(1);
-    let endpoint;
-    let iface;
-    for (const configuration of device.configuration.interfaces) {
-      for (const alternate of configuration.alternates) {
-        const outEndpoint = alternate.endpoints.find(item => item.direction === 'out');
-        if (outEndpoint) { endpoint = outEndpoint; iface = configuration; break; }
-      }
-      if (endpoint) break;
-    }
+    const { endpoint, iface } = this.findUsbOutput(device);
     if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
     await device.claimInterface(iface.interfaceNumber);
     this.device = device;
@@ -199,15 +233,19 @@ export class PrinterDriver {
     const payload = renderEscPos(template, data);
     if (this.mode === 'bluetooth') return this.writeBluetooth(payload);
     if (this.mode === 'usb') return this.writeUsb(payload);
-    throw new Error('Conecta una impresora Bluetooth o USB, o usa RawBT en Android.');
+    throw new Error('Conecta una impresora BLE o USB, o selecciona RawBT para un envío manual desde Android.');
   }
 
   async writeBluetooth(payload) {
     const characteristic = this.characteristic;
     if (!characteristic) throw new Error('La impresora Bluetooth se desconectó.');
-    const write = characteristic.writeValueWithoutResponse?.bind(characteristic) || characteristic.writeValue.bind(characteristic);
-    const chunkSize = characteristic.properties?.writeWithoutResponse ? 180 : 20;
+    const write = characteristic.properties?.writeWithoutResponse && characteristic.writeValueWithoutResponse
+      ? characteristic.writeValueWithoutResponse.bind(characteristic)
+      : characteristic.writeValueWithResponse?.bind(characteristic) || characteristic.writeValue?.bind(characteristic);
+    if (!write) throw new Error('La característica BLE seleccionada no permite escritura. Revisa el perfil de la impresora.');
+    const chunkSize = 20;
     for (let offset = 0; offset < payload.length; offset += chunkSize) {
+      if (this.characteristic !== characteristic) throw new Error('La impresora Bluetooth se desconectó durante el envío.');
       await write(payload.slice(offset, offset + chunkSize));
       if (offset + chunkSize < payload.length) await new Promise(resolve => setTimeout(resolve, 12));
     }

@@ -1,76 +1,68 @@
-# PrintLink — Controlador universal de impresión
+# PrintLink — Workbench de impresión ESC/POS
 
-PWA ligera en HTML, CSS y JavaScript vanilla para conectar eventos de sitios web con impresoras térmicas ESC/POS. El objetivo es crear una configuración por proyecto y compartirla sin que la otra persona tenga que modificar código.
+PrintLink conecta un navegador con fuentes de eventos y una impresora térmica. Los proyectos se guardan en el dispositivo; la app no envía datos a un servidor propio.
 
-## Qué incluye este primer MVP
+## Qué sí hace
 
-- Interfaz adaptable con Monitor, Proyectos e Impresora.
-- Proyectos guardados localmente en el navegador (localStorage).
-- Importación de proyecto desde `?import=BASE64URL` y exportación de un enlace copiable.
-- Conectores de consulta REST (GET), Server-Sent Events y WebSocket; el modo manual sirve para pruebas.
-- Mapeo visual de rutas JSON hacia variables del ticket, transformaciones simples y prueba con un evento de ejemplo.
-- Modo avanzado para transformar eventos con JavaScript en un Web Worker aislado, sin DOM ni APIs de red comunes y con límite de ejecución.
-- Plantillas con `{{variables}}`, etiquetas `[B]`, `[BIG]`, `[CENTER]` y códigos `[QR:contenido]`.
-- Diseñador visual editable con selección de impresoras autorizadas, conexión Bluetooth/USB/RawBT y vista previa adaptable a papel de 58 u 80 mm.
-- Salida ESC/POS por Web Bluetooth, WebUSB o esquema `rawbt:base64,` en Android con RawBT instalado.
-- Caché de la app para abrir la interfaz sin conexión.
+- Consulta fuentes REST con GET y procesa eventos nuevos en respuestas JSON; también abre conexiones SSE y WebSocket desde el navegador.
+- Permite procesar un evento JSON pegado manualmente, aplicar el mismo mapeo y enviarlo a una impresora conectada.
+- Guarda proyectos en `localStorage` e importa/exporta su configuración mediante un enlace.
+- Mapea rutas JSON a variables de ticket con transformaciones visuales o un script en Web Worker aislado.
+- Diseña tickets ESC/POS y los transmite por Web Bluetooth, WebUSB o mediante el traspaso RawBT en Android.
+- Conserva la interfaz y el shell básico para uso sin conexión mediante una PWA.
 
-## Ejecutar
+## Lo que no ofrece este despliegue
 
-Sirve la carpeta desde HTTPS o `localhost`; las APIs de Bluetooth y USB requieren un contexto seguro y una acción explícita del usuario. Por ejemplo:
+PrintLink es una app estática que se ejecuta en la pestaña abierta. No incluye un backend que reciba webhooks, una cola remota, autenticación de APIs, almacenamiento compartido entre dispositivos ni escritura de órdenes. REST/SSE/WebSocket deben ser accesibles desde el navegador y respetar CORS cuando aplique. Los conectores no siguen ejecutándose si se cierra la página o el sistema suspende el navegador.
+
+La app no puede confirmar que una impresora terminó de imprimir físicamente. Bluetooth/USB informan que el navegador aceptó los datos; RawBT solo recibe una solicitud de traspaso y su propia app muestra el resultado. Web Bluetooth no es compatible con muchas impresoras Bluetooth clásico SPP. El perfil BLE y el protocolo ESC/POS dependen del modelo.
+
+## Ejecutar localmente
+
+Sirve la carpeta desde HTTPS o `localhost`:
 
 ```bash
 python3 -m http.server 8000
 ```
 
-Abre `http://localhost:8000`. En un servidor público, despliega estos archivos en Pages u otro hosting estático HTTPS. No necesita backend para guardar proyectos en el dispositivo.
+Abre `http://localhost:8000`. Web Bluetooth y WebUSB requieren contexto seguro y un navegador compatible.
 
-## Flujo rápido
+## Flujo de trabajo
 
-1. Abre **Proyectos → Nuevo proyecto** y define nombre, tipo de disparador, URL e intervalo REST.
-2. En **Mapeo de datos**, añade filas para relacionar una variable del ticket (por ejemplo, `numero`) con una ruta del evento (por ejemplo, `order.id`). Puedes elegir una transformación y un valor alternativo; el ejemplo JSON solo se usa para probar y no se guarda.
-3. Opcionalmente, cambia a **JavaScript** para devolver un objeto con los campos del ticket. El editor incluye un ejemplo y puedes probar el resultado antes de guardar.
-4. En el diseñador, elige una impresora autorizada o vincula Bluetooth/USB/RawBT, selecciona 58 u 80 mm y edita directamente el papel. Inserta campos dinámicos, aplica formato o añade un QR; la plantilla avanzada sigue disponible.
-5. Pulsa **Guardar proyecto** y luego **Conectar**. REST toma una lectura inicial como punto de control y procesa cambios posteriores para evitar reimprimir el estado antiguo.
-6. Usa **Compartir** para copiar el enlace e importar la misma configuración en otro dispositivo. El enlace incluye las reglas y el script configurados, pero no el evento JSON de prueba.
+1. En **Proyectos**, crea un proyecto REST, SSE, WebSocket o manual. Para REST, define la URL y el intervalo. La primera respuesta se usa como referencia para no reimprimir datos antiguos; activa **Procesar la primera respuesta REST** cuando sea el evento que quieres procesar.
+2. Configura el mapeo y la plantilla. El área de diagnóstico usa un JSON de ejemplo solo si pulsas **Probar mapeo**; no lo envía a la impresora.
+3. Guarda el proyecto. En **Monitor**, selecciónalo y pulsa **Probar origen** para realizar una consulta/handshake real, o **Conectar fuente** para dejar el conector funcionando mientras la pestaña permanezca abierta.
+4. En **Impresora**, vincula Bluetooth o USB, guarda los UUID del fabricante si el perfil BLE predeterminado no coincide y pulsa **Imprimir ticket de prueba**. La conexión BLE/USB por sí sola no prueba que el protocolo sea compatible.
+5. Para probar un flujo con datos reales sin fuente automática, selecciona el proyecto, pega el evento JSON en **Entrada manual** y pulsa **Procesar evento**. Con una impresora conectada, el evento puede producir un ticket físico.
+6. RawBT es una opción de traspaso manual para Android; la app RawBT muestra si recibió el trabajo.
 
-### Mapeo y scripts
+El ticket usa variables como `{{numero}}` y etiquetas `[B]negritas[/B]`, `[BIG]texto grande[/BIG]`, `[CENTER]centrado[/CENTER]` y `[QR:contenido]`.
 
-El modo visual admite hasta 40 campos y las transformaciones Texto, Quitar espacios, Mayúsculas, Minúsculas, Número, Fecha local y JSON. Las rutas aceptan propiedades anidadas (`order.customer.name`) e índices (`items[0].name`).
+## Límites de conectores e impresión
 
-El modo JavaScript recibe `event` y `helpers`; debe devolver un objeto, por ejemplo `return { numero: helpers.get(event, 'order.id', '') };`. El script corre en un Web Worker, con límite de 1.5 segundos; se bloquean el DOM, las importaciones y las APIs de red habituales. No pegues credenciales ni datos sensibles: el código sí se incluye al compartir un proyecto.
+- REST requiere una respuesta JSON y una API que permita el origen de la app. La consulta inicial se omite por defecto; en arreglos se deduplica por campos comunes (`id`, `eventId`, `orderId`, `numero`) o por contenido cuando no hay ID estable.
+- Sin un ID/cursor estable, el navegador no puede garantizar entrega exactamente una vez si la fuente cambia o recicla eventos.
+- Cada fabricante BLE puede usar UUID, MTU, fragmentación y protocolo distintos. PrintLink usa fragmentos conservadores y permite configurar el servicio/característica, pero no cubre impresoras clásicas SPP.
+- USB requiere un endpoint de salida accesible a WebUSB; ciertos controladores de impresión mantienen el dispositivo fuera del acceso del navegador.
+- RawBT requiere Android y la app instalada. El traspaso por esquema no entrega una confirmación de impresión a PrintLink.
+- Los caracteres fuera de ASCII dependen de la página de códigos de la impresora. El ancho de 58/80 mm y la vista previa no sustituyen una prueba con el modelo real.
+- Los enlaces de importación codifican la fuente, el mapeo, el script y la plantilla en Base64URL; no están cifrados. No incluyas credenciales ni datos sensibles.
 
-## Límites conocidos del prototipo
+## Pruebas
 
-- Para REST, el endpoint debe permitir CORS y devolver JSON; la consulta usa GET. No incluye autenticación de API, Firebase SDK, almacenamiento remoto ni escritura de órdenes.
-- El mapeo de scripts es JavaScript local del navegador y no sustituye una API de integración segura; un script que exceda el tiempo límite se detiene y genera un error en el registro.
-- La lectura inicial REST se omite deliberadamente. Para eventos fiables, conviene que la API exponga IDs estables o un cursor/`since`.
-- Cada fabricante BLE puede usar UUID, tamaño de paquete y protocolo distintos. El controlador parte de UUID BLE frecuentes y puede necesitar ajustes por modelo.
-- RawBT requiere Android y la app instalada. Los caracteres fuera de ASCII dependen de la página de códigos configurada en la impresora.
-- Los enlaces de importación contienen nombre, fuente y plantilla codificados en Base64URL; no son un mecanismo de cifrado. La app bloquea parámetros URL típicos de secretos, pero no se deben incluir credenciales.
-- Los permisos de Bluetooth/USB no se pueden guardar como una conexión universal reutilizable entre navegadores; pueden requerir que la persona los vuelva a conceder.
-- El ancho de 58/80 mm ajusta la vista previa. El ancho imprimible real, los saltos de línea y las fuentes varían según el modelo y su configuración.
-- La generación de QR para compartir el proyecto no está incluida en esta primera iteración. El enlace copiable sí importa el proyecto.
+```bash
+npm test
+```
 
-## Estructura
+Las pruebas cubren mapeo, persistencia, lectura/deduplicación/cancelación REST, sonda de conexión, comandos ESC/POS y fragmentación BLE. Las APIs físicas requieren validación en el navegador y hardware compatible.
 
-- `index.html`: interfaz y estilos.
-- `app.js`: coordinación de la interfaz y acciones.
-- `project-manager.js`: persistencia e importación/exportación.
-- `connector-engine.js`: REST, SSE y WebSocket.
-- `data-mapper.js`, `connector-mapping.css`: mapeo declarativo, ejecución aislada de scripts y UI del editor.
-- `printer-driver.js`: comandos ESC/POS y transportes.
-- `document-designer.js` y `document-designer.css`: editor visual, selección de destino y vista previa de papel.
-- `manifest.json`, `sw.js`, `icon.svg`: instalación y modo offline.
+## Archivos principales
 
-## Siguientes pasos sugeridos
-
-1. Probar el transporte con modelos concretos de impresora y añadir perfiles BLE/USB configurables.
-2. Añadir autenticación segura por dispositivo, sin exportar secretos.
-3. Añadir adaptador Firebase opcional y estrategia de deduplicación/cursor para cada fuente.
-4. Incorporar generación QR local, cola de impresión, reintentos y gestión de errores.
-5. Ampliar las pruebas automáticas para importación, plantillas, ESC/POS y conectores. Las pruebas de mapeo se ejecutan con `npm test`.
-
-## Licencia
-
-Pendiente de elegir licencia antes de abrir el código públicamente.
+- `index.html`, `app.css`: interfaz Workbench y diseño adaptable.
+- `app.js`: coordinación de acciones, entrada manual, vista previa y envío serializado.
+- `project-manager.js`: persistencia e importación/exportación local.
+- `connector-engine.js`: REST, SSE, WebSocket y sonda de diagnóstico.
+- `data-mapper.js`, `connector-mapping.css`: mapeo declarativo, scripts aislados y editor.
+- `printer-driver.js`: render ESC/POS, perfiles BLE, WebUSB y RawBT.
+- `document-designer.js`, `document-designer.css`: diseñador y vista previa del papel.
+- `sw.js`: shell offline de la PWA.

@@ -54,9 +54,13 @@ assert.throws(() => normalizeMapping({ mode: 'script', script: 'x'.repeat(12_001
 assert.throws(() => normalizeMapping({ fields: Array.from({ length: 41 }, (_, index) => ({ target: `f${index}`, path: 'order.id' })) }), /40 campos/);
 
 const store = new Map();
+let failStorageWrites = false;
 globalThis.localStorage = {
   getItem(key) { return store.get(key) ?? null; },
-  setItem(key, value) { store.set(key, String(value)); }
+  setItem(key, value) {
+    if (failStorageWrites) { const error = new Error('quota'); error.name = 'QuotaExceededError'; throw error; }
+    store.set(key, String(value));
+  }
 };
 globalThis.location = { origin: 'https://printlink.example', pathname: '/index.html', search: '', hash: '' };
 globalThis.history = { replaceState(_state, _title, url) { globalThis.location.search = new URL(url).search; } };
@@ -79,4 +83,18 @@ store.set('printlink.projects.v1', JSON.stringify([{ name: 'Proyecto anterior', 
 const legacyManager = new ProjectManager();
 assert.equal(legacyManager.list()[0].mapping.mode, 'visual', 'proyectos anteriores reciben un mapeo vacío por defecto');
 
-console.log('OK: pruebas de mapeo visual, validación y compatibilidad con proyectos/enlaces.');
+const restProject = manager.upsert({
+  name: 'REST inicial',
+  source: { type: 'rest', url: 'https://api.example.test/events', intervalMs: 5000, emitInitial: true },
+  template: '{{numero}}'
+});
+const loadedManager = new ProjectManager();
+assert.equal(loadedManager.get(restProject.id).source.emitInitial, true, 'conserva la opción de procesar la primera respuesta REST');
+assert.equal(loadedManager.get(restProject.id).updatedAt, restProject.updatedAt, 'conserva updatedAt al cargar');
+const idsBeforeFailedSave = manager.list().map(item => item.id);
+failStorageWrites = true;
+assert.throws(() => manager.upsert({ name: 'No debe persistir', source: { type: 'manual' } }), /No hay espacio disponible/);
+failStorageWrites = false;
+assert.deepEqual(manager.list().map(item => item.id), idsBeforeFailedSave, 'revierte el estado en memoria si falla la persistencia');
+
+console.log('OK: mapeo visual, validación, persistencia, compatibilidad de proyectos y enlaces.');

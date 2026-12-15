@@ -2,7 +2,7 @@ import { ProjectManager } from './project-manager.js';
 import { ConnectorEngine } from './connector-engine.js';
 import { PrinterDriver } from './printer-driver.js';
 import { DocumentDesigner } from './document-designer.js';
-import { applyMapping, DEFAULT_SAMPLE_JSON, DEFAULT_SCRIPT, EXAMPLE_EVENT, listSamplePaths, normalizeMapping } from './data-mapper.js';
+import { applyMapping, DEFAULT_SAMPLE_JSON, DEFAULT_SCRIPT, listSamplePaths, normalizeMapping } from './data-mapper.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -11,12 +11,15 @@ let toastTimer;
 let editingId = null;
 let rawBtActive = false;
 let designer = null;
+let eventsProcessed = 0;
+let ticketsSent = 0;
+let printQueue = Promise.resolve();
 
 function toast(message) {
   toastNode.textContent = message;
   toastNode.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastNode.classList.remove('show'), 3700);
+  toastTimer = setTimeout(() => toastNode.classList.remove('show'), 4200);
 }
 
 function log(message, kind = 'info') {
@@ -30,40 +33,90 @@ function log(message, kind = 'info') {
   text.textContent = message;
   line.append(time, text);
   $('#console').prepend(line);
-  while ($('#console').children.length > 100) $('#console').lastElementChild.remove();
+  while ($('#console').children.length > 120) $('#console').lastElementChild.remove();
+}
+
+function updateCounters() {
+  $('#eventsCount').textContent = String(eventsProcessed);
+  $('#printedCount').textContent = String(ticketsSent);
+}
+
+function enqueuePrint(operation) {
+  const destination = { mode: driver.mode, device: driver.device, characteristic: driver.characteristic };
+  const task = printQueue.then(() => {
+    if (driver.mode !== destination.mode || driver.device !== destination.device || driver.characteristic !== destination.characteristic) {
+      throw new Error('La impresora cambió mientras el trabajo esperaba. Vuelve a enviarlo al destino correcto.');
+    }
+    return operation();
+  });
+  printQueue = task.catch(() => {});
+  return task;
+}
+
+function setPrinterHeader(state, name) {
+  const connected = state === 'connected';
+  const selectedRawBt = state === 'rawbt';
+  const text = connected ? `Impresora · ${name || 'Conectada'}` : selectedRawBt ? 'RawBT seleccionado' : 'Impresora desconectada';
+  const pill = $('#printerStatusTop');
+  const dot = document.createElement('i');
+  dot.className = `status-dot ${connected ? 'good' : selectedRawBt ? 'warn' : 'neutral'}`;
+  pill.replaceChildren(dot, document.createTextNode(text));
+}
+
+function updatePrinter(state, name) {
+  const connected = state === 'connected';
+  const selectedRawBt = state === 'rawbt';
+  $('#deviceStatus').textContent = connected ? `Conectada: ${name}` : selectedRawBt ? 'RawBT seleccionado · pendiente de uso' : 'Sin conexión';
+  const dot = $('#deviceDot');
+  dot.className = `status-dot ${connected ? 'good' : selectedRawBt ? 'warn' : 'neutral'}`;
+  rawBtActive = selectedRawBt;
+  setPrinterHeader(state, name);
+  $('#printerMetricFoot').textContent = connected ? `Enlace activo · ${name}` : selectedRawBt ? 'RawBT listo para envío manual' : 'Sin destino de impresión conectado';
+  if (designer) void designer.refreshPrinters();
 }
 
 const projectManager = new ProjectManager(() => renderProjects());
-const driver = new PrinterDriver({ onStatus: (state, name) => updatePrinter(state, name) });
+const driver = new PrinterDriver({ onStatus: updatePrinter });
 const engine = new ConnectorEngine({
   onLog: (message, kind) => log(message, kind),
   onStatus: () => updateConnectorSummary()
 });
 
-function updatePrinter(state, name) {
-  const connected = state === 'connected';
-  const badge = $('#printerBadge');
-  badge.textContent = connected ? 'CONECTADA' : state === 'rawbt' ? 'ENVIADO A RAWBT' : 'SIN CONECTAR';
-  badge.className = `badge ${connected ? 'good' : state === 'rawbt' ? 'warn' : ''}`;
-  $('#printerName').textContent = connected ? name : state === 'rawbt' ? 'RawBT' : '—';
-  $('#printerSub').textContent = connected ? 'Lista para recibir tickets ESC/POS' : 'Bluetooth · USB · RawBT Android';
-  $('#deviceStatus').textContent = connected ? `Conectada: ${name}` : state === 'rawbt' ? 'Trabajo enviado a RawBT' : 'Sin conexión';
-  const dot = $('#deviceDot');
-  dot.style.background = connected ? 'var(--green)' : state === 'rawbt' ? '#f5c879' : '#778198';
-  dot.style.boxShadow = connected ? '0 0 10px rgba(109,224,178,.65)' : 'none';
-  rawBtActive = state === 'rawbt';
-  if (designer) void designer.refreshPrinters();
-}
-
 function updateConnectorSummary() {
   const count = engine.activeCount();
   $('#activeCount').textContent = String(count);
-  $('#connectorBadge').textContent = count ? 'CONECTADO' : 'DETENIDOS';
-  $('#connectorBadge').className = `badge ${count ? 'good' : ''}`;
+  const badge = $('#connectorBadge');
+  badge.textContent = count ? `${count} EN EJECUCIÓN` : 'DETENIDAS';
+  badge.className = `metric-foot ${count ? 'good' : ''}`;
+  const selected = projectManager.get($('#monitorProjectSelect').value);
+  const isRunning = selected ? engine.isRunning(selected.id) : false;
+  const connectButton = $('#connectSelectedBtn');
+  connectButton.textContent = isRunning ? 'Detener fuente' : 'Conectar fuente';
+  connectButton.classList.toggle('primary', !isRunning);
+  connectButton.classList.toggle('danger', isRunning);
+  connectButton.disabled = !selected || selected.source.type === 'manual';
+  $('#probeSourceBtn').disabled = !selected || selected.source.type === 'manual';
+  $('#manualEventBtn').disabled = !selected;
+  const runningNames = projectManager.list().filter(project => engine.isRunning(project.id)).map(project => project.name);
+  $('#sourceRuntime').textContent = runningNames.length ? `En ejecución: ${runningNames.join(', ')}` : 'Sin fuente activa.';
   $$('.project-row').forEach(row => {
     const button = row.querySelector('[data-action="run"]');
-    if (button) button.textContent = engine.isRunning(row.dataset.id) ? '■ Detener' : '▷ Conectar';
+    const project = projectManager.get(row.dataset.id);
+    if (button) button.textContent = engine.isRunning(row.dataset.id) ? '■ Detener' : project?.source.type === 'manual' ? 'Manual' : '▷ Conectar';
+    if (button && project?.source.type === 'manual') button.disabled = true;
   });
+}
+
+function syncMonitorProjectOptions(projects = projectManager.list()) {
+  const select = $('#monitorProjectSelect');
+  const previous = select.value;
+  const options = [new Option('Selecciona un proyecto…', '')];
+  for (const project of projects) {
+    const sourceName = project.source.type === 'manual' ? 'Manual' : project.source.type.toUpperCase();
+    options.push(new Option(`${project.name} · ${sourceName}`, project.id));
+  }
+  select.replaceChildren(...options);
+  select.value = projects.some(project => project.id === previous) ? previous : projects[0]?.id || '';
 }
 
 function renderProjects() {
@@ -72,12 +125,15 @@ function renderProjects() {
   list.replaceChildren();
   $('#projectCount').textContent = String(projects.length);
   $('#projectsBadge').textContent = `${projects.length} ${projects.length === 1 ? 'proyecto' : 'proyectos'}`;
+  syncMonitorProjectOptions(projects);
   if (!projects.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = 'Todavía no hay proyectos. Crea uno para conectar una fuente de eventos.';
+    empty.textContent = 'Aún no hay proyectos. Crea uno para conectar una fuente o procesar un evento JSON manual.';
     list.append(empty);
-    $('#ticketPreview').textContent = 'Agrega un proyecto para ver una vista previa.';
+    $('#ticketPreview').textContent = 'Guarda un proyecto para ver su estructura de impresión.';
+    $('#previewDescription').textContent = 'Sin evento procesado.';
+    updateConnectorSummary();
     return;
   }
   for (const project of projects) {
@@ -86,12 +142,15 @@ function renderProjects() {
     row.dataset.id = project.id;
     const info = document.createElement('div');
     info.className = 'project-info';
-    const name = document.createElement('strong'); name.textContent = project.name;
-    const detail = document.createElement('small'); detail.textContent = `${project.source.type.toUpperCase()} · ${project.source.url || 'manual'}`;
+    const name = document.createElement('strong');
+    name.textContent = project.name;
+    const detail = document.createElement('small');
+    detail.textContent = `${project.source.type.toUpperCase()} · ${project.source.url || 'evento manual'}`;
     info.append(name, detail);
-    const actions = document.createElement('div'); actions.className = 'project-actions';
+    const actions = document.createElement('div');
+    actions.className = 'project-actions';
     actions.append(
-      actionButton(engine.isRunning(project.id) ? '■ Detener' : '▷ Conectar', 'run', project.id, 'small'),
+      actionButton(engine.isRunning(project.id) ? '■ Detener' : project.source.type === 'manual' ? 'Manual' : '▷ Conectar', 'run', project.id, 'small'),
       actionButton('Editar', 'edit', project.id, 'small'),
       actionButton('Compartir', 'share', project.id, 'small'),
       actionButton('Eliminar', 'delete', project.id, 'small danger')
@@ -100,32 +159,40 @@ function renderProjects() {
     list.append(row);
   }
   updateConnectorSummary();
-  showPreview(projects[0]);
+  const active = projectManager.get($('#monitorProjectSelect').value) || projects[0];
+  showPreview(active);
 }
 
 function actionButton(text, action, id, className = 'small') {
   const button = document.createElement('button');
-  button.type = 'button'; button.className = `btn ${className}`; button.textContent = text;
-  button.dataset.action = action; button.dataset.id = id;
+  button.type = 'button';
+  button.className = `btn ${className}`;
+  button.textContent = text;
+  button.dataset.action = action;
+  button.dataset.id = id;
   return button;
 }
 
-function showPreview(project) {
-  $('#ticketPreview').textContent = textPreview(project.template);
+function textPreview(template, data = null) {
+  return String(template).replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => {
+    const value = data == null ? undefined : key.trim().split('.').reduce((current, prop) => current?.[prop], data);
+    if (value == null) return `‹${key.trim()}›`;
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  }).replace(/\[\/?(?:B|BIG|CENTER)\]/gi, '').replace(/\[QR:([\s\S]*?)\]/gi, 'QR ▦ $1').trim();
 }
 
-function textPreview(template) {
-  const sample = { titulo: 'Pedido nuevo', numero: '1048', fecha: new Date().toLocaleString('es-MX'), detalle: '2 × Café\n1 × Pan artesanal', qr: 'https://ejemplo.com/pedido' };
-  return String(template).replace(/{{\s*([^{}]+)\s*}}/g, (_match, key) => {
-    const value = key.trim().split('.').reduce((current, prop) => current?.[prop], sample);
-    return value == null ? `{{${key}}}` : typeof value === 'object' ? JSON.stringify(value) : String(value);
-  }).replace(/\[\/?(?:B|BIG|CENTER)\]/gi, '').replace(/\[QR:([\s\S]*?)\]/gi, '▦ Código QR: $1').trim();
+function showPreview(project, data = null) {
+  $('#ticketPreview').textContent = textPreview(project.template, data);
+  $('#previewDescription').textContent = data ? 'Datos del último evento procesado.' : 'Marcadores de plantilla; no son datos de un pedido real.';
 }
 
 designer = new DocumentDesigner({
   driver,
   onPrinterChange: updatePrinter,
-  onTemplateChange: template => { $('#ticketPreview').textContent = textPreview(template); },
+  onTemplateChange: template => {
+    const project = projectManager.get($('#monitorProjectSelect').value) || projectManager.list()[0];
+    if (project) $('#ticketPreview').textContent = textPreview(template);
+  },
   onPrint: () => printDesignerSample(),
   onLog: log,
   onToast: toast
@@ -135,6 +202,7 @@ function resetForm() {
   editingId = null;
   $('#projectForm').reset();
   $('#pollInterval').value = '15';
+  $('#processInitialRead').checked = false;
   $('#editorTitle').textContent = 'Crear proyecto';
   syncTriggerFields();
   setMappingEditor({ mode: 'visual', fields: [], script: DEFAULT_SCRIPT });
@@ -142,9 +210,11 @@ function resetForm() {
 }
 
 function syncTriggerFields() {
-  const manual = $('#triggerType').value === 'manual';
+  const type = $('#triggerType').value;
+  const manual = type === 'manual';
   $('#urlField').classList.toggle('hidden', manual);
-  $('#intervalField').classList.toggle('hidden', $('#triggerType').value !== 'rest');
+  $('#intervalField').classList.toggle('hidden', type !== 'rest');
+  $('#restInitialField').classList.toggle('hidden', type !== 'rest');
   $('#sourceUrl').required = !manual;
 }
 
@@ -155,6 +225,7 @@ function fillForm(project) {
   $('#triggerType').value = project.source.type;
   $('#sourceUrl').value = project.source.url;
   $('#pollInterval').value = String(Math.max(5, Math.round(project.source.intervalMs / 1000)));
+  $('#processInitialRead').checked = Boolean(project.source.emitInitial);
   $('#ticketTemplate').value = project.template;
   designer.setTemplate(project.template);
   setMappingEditor(project.mapping);
@@ -173,26 +244,42 @@ function addMappingRow(field = {}) {
   $('#mappingRows').querySelector('.mapping-empty')?.remove();
   const row = document.createElement('div');
   row.className = 'mapping-row';
-
   const target = document.createElement('input');
-  target.className = 'mapping-target'; target.value = field.target || ''; target.placeholder = 'ej. numero'; target.maxLength = 40; target.autocomplete = 'off';
+  target.className = 'mapping-target';
+  target.value = field.target || '';
+  target.placeholder = 'ej. numero';
+  target.maxLength = 40;
+  target.autocomplete = 'off';
   const path = document.createElement('input');
-  path.className = 'mapping-path'; path.value = field.path || ''; path.placeholder = 'ej. order.id'; path.maxLength = 240; path.autocomplete = 'off'; path.setAttribute('list', 'mappingPathSuggestions');
+  path.className = 'mapping-path';
+  path.value = field.path || '';
+  path.placeholder = 'ej. order.id';
+  path.maxLength = 240;
+  path.autocomplete = 'off';
+  path.setAttribute('list', 'mappingPathSuggestions');
   const transform = document.createElement('select');
   transform.className = 'mapping-transform';
   for (const [value, label] of [['text', 'Texto'], ['trim', 'Quitar espacios'], ['uppercase', 'Mayúsculas'], ['lowercase', 'Minúsculas'], ['number', 'Número'], ['date', 'Fecha local'], ['json', 'JSON']]) {
-    const option = document.createElement('option'); option.value = value; option.textContent = label; transform.append(option);
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    transform.append(option);
   }
   transform.value = field.transform || 'text';
   const fallback = document.createElement('input');
-  fallback.className = 'mapping-fallback'; fallback.value = field.fallback || ''; fallback.placeholder = 'opcional'; fallback.maxLength = 1_000;
+  fallback.className = 'mapping-fallback';
+  fallback.value = field.fallback || '';
+  fallback.placeholder = 'opcional';
+  fallback.maxLength = 1000;
   const remove = document.createElement('button');
-  remove.type = 'button'; remove.className = 'btn small mapping-remove'; remove.textContent = 'Quitar'; remove.setAttribute('aria-label', 'Quitar este campo del mapeo');
+  remove.type = 'button';
+  remove.className = 'btn small mapping-remove';
+  remove.textContent = 'Quitar';
+  remove.setAttribute('aria-label', 'Quitar este campo del mapeo');
   remove.addEventListener('click', () => {
     row.remove();
     if (!$('#mappingRows').querySelector('.mapping-row')) renderMappingRows();
   });
-
   row.append(mappingField('Variable del ticket', target), mappingField('Ruta JSON de origen', path), mappingField('Transformación', transform), mappingField('Valor por defecto', fallback), remove);
   $('#mappingRows').append(row);
 }
@@ -201,8 +288,9 @@ function renderMappingRows(fields = []) {
   const container = $('#mappingRows');
   container.replaceChildren();
   if (!fields.length) {
-    const empty = document.createElement('div'); empty.className = 'mapping-empty';
-    empty.textContent = 'Aún no hay campos. Añade uno para relacionar el JSON del conector con tu ticket.';
+    const empty = document.createElement('div');
+    empty.className = 'mapping-empty';
+    empty.textContent = 'Aún no hay campos. Añade filas para extraer variables del JSON.';
     container.append(empty);
     return;
   }
@@ -214,7 +302,9 @@ function refreshMappingSuggestions() {
   suggestions.replaceChildren();
   try {
     for (const path of listSamplePaths(JSON.parse($('#mappingSample').value))) {
-      const option = document.createElement('option'); option.value = path; suggestions.append(option);
+      const option = document.createElement('option');
+      option.value = path;
+      suggestions.append(option);
     }
   } catch { /* El JSON incompleto se reporta al probar el mapeo. */ }
 }
@@ -233,7 +323,7 @@ function setMappingEditor(input = {}) {
   renderMappingRows(mapping.fields);
   syncMappingMode();
   refreshMappingSuggestions();
-  $('#mappingPreview').textContent = 'La salida transformada aparecerá aquí.';
+  $('#mappingPreview').textContent = 'La salida del diagnóstico aparecerá aquí.';
   $('#mappingPreview').classList.remove('error');
 }
 
@@ -266,14 +356,31 @@ function dataForEvent(event) {
   return { titulo: String(event ?? 'Evento recibido'), numero: '—', fecha: new Date().toLocaleString('es-MX'), detalle: '', qr: '' };
 }
 
-async function handleEvent(event, project) {
+async function handleEvent(event, project, { allowRawBt = false } = {}) {
   let mappedEvent;
   try { mappedEvent = await applyMapping(event, project.mapping); }
-  catch (error) { log(`Error de mapeo en ${project.name}: ${error.message}`, 'error'); return; }
+  catch (error) { log(`Error de mapeo en ${project.name}: ${error.message}`, 'error'); return false; }
   const data = dataForEvent(mappedEvent);
-  if (!driver.connected) { log(`Evento de ${project.name} recibido; conecta una impresora para imprimir.`, 'info'); return; }
-  try { await driver.print(project.template, data); log(`Ticket enviado a ${driver.name}: ${project.name}.`, 'ok'); }
-  catch (error) { log(`Error de impresión: ${error.message}`, 'error'); }
+  eventsProcessed += 1;
+  updateCounters();
+  showPreview(project, data);
+  const rawBtAllowedHere = allowRawBt && rawBtActive;
+  if (!driver.connected && !rawBtAllowedHere) {
+    log(`Evento de ${project.name} procesado; no se imprimió porque no hay impresora conectada.`, 'info');
+    return true;
+  }
+  try {
+    if (rawBtAllowedHere) {
+      log(`Solicitud de traspaso a RawBT iniciada para ${project.name}; confirma el resultado en RawBT.`, 'info');
+      await enqueuePrint(() => driver.printViaRawBT(project.template, data));
+      return true;
+    }
+    await enqueuePrint(() => driver.print(project.template, data));
+    ticketsSent += 1;
+    updateCounters();
+    log(`Ticket enviado al transporte ${driver.name}: ${project.name}.`, 'ok');
+  } catch (error) { log(`Error de impresión: ${error.message}`, 'error'); toast(error.message); }
+  return true;
 }
 
 function switchTab(tab) {
@@ -288,19 +395,73 @@ $('#addMappingRowBtn').addEventListener('click', () => addMappingRow());
 $('#mappingSample').addEventListener('input', refreshMappingSuggestions);
 $('#testMappingBtn').addEventListener('click', testMapping);
 $('#resetMappingSampleBtn').addEventListener('click', () => { $('#mappingSample').value = DEFAULT_SAMPLE_JSON; refreshMappingSuggestions(); });
+$('#monitorProjectSelect').addEventListener('change', () => {
+  const project = projectManager.get($('#monitorProjectSelect').value);
+  if (project) showPreview(project);
+  updateConnectorSummary();
+});
+$('#connectSelectedBtn').addEventListener('click', () => {
+  const project = projectManager.get($('#monitorProjectSelect').value);
+  if (!project) return toast('Selecciona un proyecto primero.');
+  if (project.source.type === 'manual') return toast('El proyecto manual recibe JSON desde el panel de entrada.');
+  if (engine.isRunning(project.id)) engine.stop(project.id);
+  else {
+    try { engine.start(project, payload => handleEvent(payload, project)); }
+    catch (error) { toast(error.message); }
+  }
+  updateConnectorSummary();
+});
+$('#probeSourceBtn').addEventListener('click', async () => {
+  const project = projectManager.get($('#monitorProjectSelect').value);
+  if (!project) return toast('Selecciona un proyecto primero.');
+  if (project.source.type === 'manual') return toast('La entrada manual no requiere conexión a una fuente.');
+  const button = $('#probeSourceBtn');
+  button.disabled = true;
+  button.textContent = 'Probando…';
+  try {
+    const result = await engine.probe(project);
+    log(`Prueba de origen correcta · ${project.name}: ${result}.`, 'ok');
+    toast(`Origen accesible: ${result}`);
+  } catch (error) {
+    log(`Prueba de origen fallida · ${project.name}: ${error.message}`, 'error');
+    toast(`No se pudo verificar el origen: ${error.message}`);
+  } finally { button.textContent = 'Probar origen'; updateConnectorSummary(); }
+});
+$('#manualEventBtn').addEventListener('click', async () => {
+  const project = projectManager.get($('#monitorProjectSelect').value);
+  if (!project) return toast('Selecciona o crea un proyecto para procesar el JSON.');
+  const text = $('#manualEventJson').value.trim();
+  if (!text) return toast('Pega el JSON del evento antes de procesarlo.');
+  let payload;
+  try { payload = JSON.parse(text); }
+  catch (error) { return toast(`JSON inválido: ${error.message}`); }
+  await handleEvent(payload, project, { allowRawBt: true });
+});
 $('#projectForm').addEventListener('submit', event => {
   event.preventDefault();
   try {
+    const wasRunning = editingId && engine.isRunning(editingId);
     const project = projectManager.upsert({
       id: editingId || undefined,
       name: $('#projectName').value,
-      source: { type: $('#triggerType').value, url: $('#sourceUrl').value, intervalMs: Number($('#pollInterval').value) * 1000 },
+      source: {
+        type: $('#triggerType').value,
+        url: $('#triggerType').value === 'manual' ? '' : $('#sourceUrl').value,
+        intervalMs: Number($('#pollInterval').value) * 1000,
+        emitInitial: $('#processInitialRead').checked
+      },
       mapping: readMappingForm(),
       template: $('#ticketTemplate').value
     });
-    log(`Proyecto guardado: ${project.name}.`, 'ok');
+    if (wasRunning) {
+      engine.stop(project.id);
+      log(`Conector detenido para aplicar los cambios de ${project.name}. Vuelve a conectarlo.`, 'info');
+    }
+    $('#monitorProjectSelect').value = project.id;
+    log(`Proyecto guardado localmente: ${project.name}.`, 'ok');
     showPreview(project);
     resetForm();
+    updateConnectorSummary();
     toast('Proyecto guardado en este dispositivo.');
   } catch (error) { toast(error.message); }
 });
@@ -314,9 +475,15 @@ $('#projectList').addEventListener('click', async event => {
   if (!project) return;
   if (action === 'edit') fillForm(project);
   if (action === 'delete') {
-    engine.stop(id); projectManager.remove(id); log(`Proyecto eliminado: ${project.name}.`, 'info');
+    if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
+    try {
+      engine.stop(id);
+      projectManager.remove(id);
+      log(`Proyecto eliminado: ${project.name}.`, 'info');
+    } catch (error) { toast(error.message); }
   }
   if (action === 'run') {
+    if (project.source.type === 'manual') return toast('Los proyectos manuales reciben JSON desde el panel de entrada.');
     if (engine.isRunning(id)) engine.stop(id);
     else {
       try { engine.start(project, payload => handleEvent(payload, project)); }
@@ -338,52 +505,68 @@ $('#projectList').addEventListener('click', async event => {
 });
 
 async function printSample() {
-  const sample = { titulo: 'PrintLink · Prueba', numero: '0001', fecha: new Date().toLocaleString('es-MX'), detalle: 'Conexión ESC/POS lista', qr: 'https://example.com' };
+  const sample = { titulo: 'PrintLink · Prueba', numero: 'PRUEBA', fecha: new Date().toLocaleString('es-MX'), detalle: 'Prueba ESC/POS solicitada por el usuario', qr: '' };
+  const template = '[CENTER][BIG]PrintLink[/BIG][/CENTER]\nPrueba de impresión\n{{fecha}}\n\n\n';
   try {
-    if (rawBtActive) { await driver.printViaRawBT('[CENTER][BIG]PrintLink[/BIG][/CENTER]\nPrueba de impresión\n[QR:{{qr}}]\n\n\n', sample); return; }
-    await driver.print('[CENTER][BIG]PrintLink[/BIG][/CENTER]\nPrueba de impresión\n{{fecha}}\n[QR:{{qr}}]\n\n\n', sample);
-    log('Ticket de prueba enviado.', 'ok');
-  } catch (error) { toast(error.message); }
+    if (rawBtActive) {
+      log('Solicitud de traspaso de prueba a RawBT iniciada; confirma el resultado en la app.', 'info');
+      await enqueuePrint(() => driver.printViaRawBT(template, sample));
+      return;
+    }
+    await enqueuePrint(() => driver.print(template, sample));
+    ticketsSent += 1;
+    updateCounters();
+    log('Ticket de prueba enviado al transporte seleccionado.', 'ok');
+    toast('El transporte aceptó el trabajo de prueba.');
+  } catch (error) { log(`Prueba de impresión fallida: ${error.message}`, 'error'); toast(error.message); }
 }
 
 async function printDesignerSample() {
-  const sample = { titulo: 'Pedido de ejemplo', numero: '1048', fecha: new Date().toLocaleString('es-MX'), detalle: '2 × Café\n1 × Pan artesanal', qr: 'https://ejemplo.com/pedido' };
+  const sample = { titulo: 'Pedido de ejemplo', numero: 'PRUEBA', fecha: new Date().toLocaleString('es-MX'), detalle: 'Prueba de diseño ESC/POS', qr: '' };
   try {
-    if (rawBtActive) await driver.printViaRawBT($('#ticketTemplate').value, sample);
-    else await driver.print($('#ticketTemplate').value, sample);
-    log(`Prueba del diseñador enviada a ${driver.name}.`, 'ok');
-    toast('Prueba enviada a la impresora seleccionada.');
-  } catch (error) { toast(error.message); }
+    if (rawBtActive) {
+      log('Solicitud de traspaso del diseñador a RawBT iniciada; confirma el resultado en la app.', 'info');
+      await enqueuePrint(() => driver.printViaRawBT($('#ticketTemplate').value, sample));
+      return;
+    }
+    await enqueuePrint(() => driver.print($('#ticketTemplate').value, sample));
+    ticketsSent += 1;
+    updateCounters();
+    log(`Prueba de diseño aceptada por ${driver.name}.`, 'ok');
+    toast('El transporte aceptó la prueba de diseño.');
+  } catch (error) { log(`Prueba de impresión fallida: ${error.message}`, 'error'); toast(error.message); }
 }
 $('#quickPrintBtn').addEventListener('click', printSample);
 $('#printDeviceTestBtn').addEventListener('click', printSample);
-$('#simulateBtn').addEventListener('click', () => {
-  const project = projectManager.list()[0];
-  if (project) {
-    const hasMapping = project.mapping?.mode === 'script' || project.mapping?.fields?.length;
-    const sample = hasMapping ? EXAMPLE_EVENT : { titulo: 'Pedido de demostración', numero: String(Math.floor(Math.random() * 8000 + 1000)), fecha: new Date().toLocaleString('es-MX'), detalle: '1 × Producto de ejemplo', qr: 'https://ejemplo.com/pedido' };
-    void handleEvent(sample, project);
-  }
-  else log('Evento de demostración recibido. Crea un proyecto para probar su plantilla.', 'info');
-});
 $('#clearLogBtn').addEventListener('click', () => $('#console').replaceChildren());
 $('#bluetoothBtn').addEventListener('click', async () => {
-  try { const name = await driver.connectBluetooth(); toast(`Impresora conectada: ${name}`); log(`Bluetooth conectado: ${name}.`, 'ok'); }
-  catch (error) { toast(error.message); }
+  try { const name = await driver.connectBluetooth(); toast(`Enlace Bluetooth abierto: ${name}`); log(`Bluetooth conectado: ${name}. Haz una prueba de impresión para validar el protocolo.`, 'ok'); }
+  catch (error) { log(`Conexión Bluetooth fallida: ${error.message}`, 'error'); toast(error.message); }
 });
 $('#usbBtn').addEventListener('click', async () => {
-  try { const name = await driver.connectUsb(); toast(`Impresora conectada: ${name}`); log(`USB conectado: ${name}.`, 'ok'); }
-  catch (error) { toast(error.message); }
+  try { const name = await driver.connectUsb(); toast(`Enlace USB abierto: ${name}`); log(`USB conectado: ${name}. Haz una prueba de impresión para validar el protocolo.`, 'ok'); }
+  catch (error) { log(`Conexión USB fallida: ${error.message}`, 'error'); toast(error.message); }
 });
 $('#rawbtBtn').addEventListener('click', async () => {
-  if (!/Android/i.test(navigator.userAgent)) { toast('RawBT requiere Android. Puedes usar Web Bluetooth o USB en un navegador compatible.'); return; }
+  if (!/Android/i.test(navigator.userAgent)) { toast('RawBT requiere Android. Puedes usar BLE o USB compatible.'); return; }
   if (driver.connected) await driver.disconnect();
   driver.mode = 'rawbt';
   updatePrinter('rawbt', 'RawBT');
-  toast('RawBT seleccionado. Pulsa “Imprimir prueba” para enviar el trabajo.');
-  log('Puente RawBT listo para enviar ESC/POS desde Android.', 'info');
+  toast('RawBT seleccionado. El resultado se confirma en la app RawBT al enviar.');
+  log('RawBT seleccionado como puente manual; no se ha enviado ningún ticket.', 'info');
 });
-$('#disconnectBtn').addEventListener('click', async () => { engine.stopAll(); await driver.disconnect(); updateConnectorSummary(); toast('Conexiones detenidas.'); });
+$('#disconnectBtn').addEventListener('click', async () => {
+  await driver.disconnect();
+  updateConnectorSummary();
+  toast('Enlace de impresora desconectado.');
+});
+$('#saveBleProfileBtn').addEventListener('click', () => {
+  try {
+    driver.setBleProfile($('#bleServiceUuid').value, $('#bleCharacteristicUuid').value);
+    $('#bleProfileStatus').textContent = 'Perfil guardado localmente. Vincula de nuevo para aplicarlo.';
+    toast('Perfil BLE guardado en este dispositivo.');
+  } catch (error) { toast(error.message); }
+});
 
 let deferredInstallPrompt;
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); deferredInstallPrompt = event; $('#installBtn').hidden = false; });
@@ -402,7 +585,10 @@ try {
 setMappingEditor();
 renderProjects();
 syncTriggerFields();
+$('#bleServiceUuid').value = driver.bleService;
+$('#bleCharacteristicUuid').value = driver.bleCharacteristic;
+updatePrinter('disconnected', '—');
 const features = [`Web Bluetooth: ${navigator.bluetooth ? 'disponible' : 'no disponible'}`, `WebUSB: ${navigator.usb ? 'disponible' : 'no disponible'}`, `RawBT: ${/Android/i.test(navigator.userAgent) ? 'Android detectado' : 'requiere Android'}`];
 $('#capabilityText').textContent = features.join(' · ');
-log('PrintLink inició en este dispositivo. Los proyectos se guardan localmente.', 'ok');
+log('PrintLink listo. La actividad del monitor se genera con conectores reales o JSON enviado manualmente.', 'ok');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(error => log(`No se pudo activar el modo offline: ${error.message}`, 'error'));

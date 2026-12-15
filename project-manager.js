@@ -21,16 +21,16 @@ function normalizeProject(input) {
     let parsed;
     try { parsed = new URL(url); } catch { throw new Error('La URL de la fuente no es válida.'); }
     const protocols = type === 'websocket' ? ['ws:', 'wss:'] : ['http:', 'https:'];
-    if (!protocols.includes(parsed.protocol)) throw new Error(`Este disparador requiere una URL ${type === 'websocket' ? 'ws:// o wss://' : 'http:// o https://'}.`);
+    if (!protocols.includes(parsed.protocol)) throw new Error(`Este origen requiere una URL ${type === 'websocket' ? 'ws:// o wss://' : 'http:// o https://'}.`);
   }
   return {
     id: String(input.id || makeId()),
     name,
-    source: { type, url, intervalMs },
+    source: { type, url, intervalMs, emitInitial: type === 'rest' && Boolean(source.emitInitial) },
     template: String(input.template ?? '{{titulo}}\n{{numero}}\n{{fecha}}').slice(0, 6000),
     mapping: normalizeMapping(input.mapping),
     createdAt: input.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    updatedAt: input.updatedAt || new Date().toISOString()
   };
 }
 
@@ -66,8 +66,16 @@ export class ProjectManager {
     }
   }
 
-  save() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.projects));
+  save(nextProjects = this.projects) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProjects));
+    } catch (error) {
+      const message = error?.name === 'QuotaExceededError'
+        ? 'No hay espacio disponible para guardar este proyecto en el navegador.'
+        : `No se pudo guardar en este navegador: ${error.message}`;
+      throw new Error(message);
+    }
+    this.projects = nextProjects;
     this.onChange(this.list());
   }
 
@@ -76,16 +84,17 @@ export class ProjectManager {
 
   upsert(input) {
     const project = normalizeProject(input);
-    const index = this.projects.findIndex(item => item.id === project.id);
-    if (index >= 0) this.projects[index] = project;
-    else this.projects.push(project);
-    this.save();
+    const nextProjects = [...this.projects];
+    const index = nextProjects.findIndex(item => item.id === project.id);
+    if (index >= 0) nextProjects[index] = project;
+    else nextProjects.push(project);
+    this.save(nextProjects);
     return project;
   }
 
   remove(id) {
-    this.projects = this.projects.filter(project => project.id !== id);
-    this.save();
+    const nextProjects = this.projects.filter(project => project.id !== id);
+    this.save(nextProjects);
   }
 
   makeShareUrl(id) {

@@ -81,8 +81,14 @@ function isBlock(element) {
 function serializeNode(node) {
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue.replace(/\u200b/g, '');
   if (node.nodeType !== Node.ELEMENT_NODE) return '';
-  if (node.matches('[data-designer-token="variable"]')) return node.dataset.templateToken || '';
-  if (node.matches('[data-designer-token="qr"]')) return `[QR:${node.dataset.qrTemplate || ''}]`;
+  const atomToken = node.matches('[data-designer-token="variable"]')
+    ? node.dataset.templateToken || ''
+    : node.matches('[data-designer-token="qr"]') ? `[QR:${node.dataset.qrTemplate || ''}]` : null;
+  if (atomToken !== null) {
+    const bold = node.classList.contains('designer-bold');
+    const big = node.classList.contains('designer-big');
+    return `${bold ? '[B]' : ''}${big ? '[BIG]' : ''}${atomToken}${big ? '[/BIG]' : ''}${bold ? '[/B]' : ''}`;
+  }
   if (node.tagName === 'BR') return '\n';
 
   const content = [...node.childNodes].map(serializeNode).join('');
