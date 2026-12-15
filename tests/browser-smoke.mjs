@@ -115,6 +115,15 @@ try {
 
   await page.evaluate("document.querySelector('#newProjectBtn').click()");
   await page.waitForSelector('#editorCard:not([hidden])');
+  assert.equal(await page.evaluate("document.querySelector('.app').classList.contains('project-editor-open')"), true, 'crear proyecto activa el modo enfocado');
+  assert.equal(await page.evaluate("getComputedStyle(document.querySelector('.sidebar')).display"), 'none', 'la navegación global se oculta durante la edición');
+  assert.equal(await page.evaluate("document.querySelector('.section.active').id"), 'tab-projects', 'Monitor e Impresora no sustituyen el editor');
+  assert.equal(await page.evaluate("getComputedStyle(document.querySelector('#designerPrinterSelect')).display !== 'none'"), true, 'la impresora de destino sigue disponible dentro de Diseño del ticket');
+  await page.evaluate("document.querySelector('#projectsBackBtn').click()");
+  assert.equal(await page.evaluate("document.querySelector('.app').classList.contains('project-editor-open')"), false, 'volver restaura el modo normal');
+  assert.notEqual(await page.evaluate("getComputedStyle(document.querySelector('.sidebar')).display"), 'none', 'la navegación vuelve al cancelar');
+  await page.evaluate("document.querySelector('#newProjectBtn').click()");
+  await page.waitForSelector('#editorCard:not([hidden])');
   await page.evaluate(`(() => {
     document.querySelector('#projectName').value = 'Prueba navegador';
     const type = document.querySelector('#triggerType');
@@ -139,17 +148,20 @@ try {
   })()`);
   assert.equal(await page.evaluate('window.__sseControlWorks'), true, 'el ajuste SSE solo aparece al elegir ese tipo de fuente');
   await waitFor('proyecto creado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador'"));
+  assert.equal(await page.evaluate("document.querySelector('.app').classList.contains('project-editor-open')"), false, 'guardar restaura el modo normal');
   const original = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
   assert.equal(original.source.type, 'manual');
   assert.match(original.template, /Pedido/);
 
   await page.evaluate("document.querySelector('[data-action=edit]').click()");
   await page.waitForSelector('#editorCard:not([hidden])');
+  assert.equal(await page.evaluate("getComputedStyle(document.querySelector('.sidebar')).display"), 'none', 'editar también oculta la navegación global');
   await page.evaluate(`(() => {
     document.querySelector('#projectName').value = 'Prueba navegador editada';
     document.querySelector('#projectForm').requestSubmit();
   })()`);
   await waitFor('proyecto editado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador editada'"));
+  assert.notEqual(await page.evaluate("getComputedStyle(document.querySelector('.sidebar')).display"), 'none', 'guardar la edición vuelve a mostrar la navegación');
   const edited = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
   assert.equal(edited.createdAt, original.createdAt, 'editar mantiene la fecha de creación');
   assert.ok(Date.parse(edited.updatedAt) >= Date.parse(original.updatedAt), 'editar actualiza la fecha de modificación');

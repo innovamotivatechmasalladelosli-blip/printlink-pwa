@@ -80,6 +80,9 @@ code { color: #d2e99c; }
 .status-dot.good { background: var(--green); box-shadow: 0 0 7px rgba(167,219,114,.32); }
 .status-dot.warn { background: var(--amber); box-shadow: 0 0 7px rgba(231,191,105,.24); }
 .layout { display: grid; grid-template-columns: 178px minmax(0,1fr); align-items: start; gap: 20px; }
+.app.project-editor-open .layout { grid-template-columns: minmax(0,1fr); }
+.app.project-editor-open .sidebar { display: none; }
+.app.project-editor-open .section:not(#tab-projects) { display: none; }
 .sidebar {
   position: sticky;
   top: 88px;

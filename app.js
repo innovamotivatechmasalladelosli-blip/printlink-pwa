@@ -279,6 +279,8 @@ function resetForm() {
 }
 
 function openProjectEditor(project = null) {
+  switchTab('projects');
+  $('.app').classList.add('project-editor-open');
   $('#projectsPageHead').hidden = true;
   $('#projectHome').hidden = true;
   $('#editorCard').hidden = false;
@@ -295,6 +297,7 @@ function closeProjectEditor() {
   $('#editorCard').hidden = true;
   $('#projectHome').hidden = false;
   $('#projectsPageHead').hidden = false;
+  $('.app').classList.remove('project-editor-open');
 }
 
 function syncTriggerFields() {
@@ -552,10 +555,7 @@ $('#projectForm').addEventListener('submit', event => {
     $('#monitorProjectSelect').value = project.id;
     log(`Proyecto guardado localmente: ${project.name}.`, 'ok');
     showPreview(project);
-    resetForm();
-    $('#editorCard').hidden = true;
-    $('#projectHome').hidden = false;
-    $('#projectsPageHead').hidden = false;
+    closeProjectEditor();
     updateConnectorSummary();
     toast('Proyecto guardado en este dispositivo.');
   } catch (error) { toast(error.message); }
