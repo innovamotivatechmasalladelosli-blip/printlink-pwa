@@ -16,6 +16,12 @@ let designer = null;
 let editingPrinters = [];
 let generatedAssistantCode = null;
 let generatedAssistantProjectId = null;
+let selectedAssistantProvider = 'antigravity';
+const assistantProviders = {
+  antigravity: { label: 'Antigravity', detailId: 'antigravityProvider', description: 'Copia el bloque JSON a mcp_config.json y reemplaza las rutas con las de tu equipo.' },
+  claude: { label: 'Claude Code', detailId: 'claudeProvider', description: 'Copia el bloque JSON a .mcp.json del proyecto de trabajo y acepta el servidor local.' },
+  codex: { label: 'Codex', detailId: 'codexProvider', description: 'Copia el bloque TOML a ~/.codex/config.toml o a la configuración de proyecto confiable.' }
+};
 const draftPrinterDrivers = new Map();
 const projectPrinterDrivers = new Map();
 let eventsProcessed = 0;
@@ -756,7 +762,36 @@ function switchTab(tab) {
   $$('.section').forEach(section => section.classList.toggle('active', section.id === `tab-${tab}`));
 }
 
+function selectAssistantProvider(providerId) {
+  const provider = assistantProviders[providerId];
+  if (!provider) return;
+  selectedAssistantProvider = providerId;
+  $$('[data-assistant-choice]').forEach(button => {
+    const selected = button.dataset.assistantChoice === providerId;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  $$('[data-assistant-provider]').forEach(details => {
+    details.open = details.dataset.assistantProvider === providerId;
+  });
+  $('#assistantSetupTitle').textContent = `Configura ${provider.label}`;
+  $('#assistantSetupDescription').textContent = provider.description;
+}
+
+function openAssistantIntegration(providerId) {
+  selectAssistantProvider(providerId);
+  switchTab('integrations');
+  $('#tab-integrations').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!projectManager.list().length) {
+    toast('Crea un proyecto primero; después podrás generar su código MCP.');
+    return;
+  }
+  $('#integrationProjectSelect').focus({ preventScroll: true });
+}
+
 $$('.nav button').forEach(button => button.addEventListener('click', () => switchTab(button.dataset.tab)));
+$$('[data-assistant-choice]').forEach(button => button.addEventListener('click', () => selectAssistantProvider(button.dataset.assistantChoice)));
+$$('[data-connect-assistant]').forEach(button => button.addEventListener('click', () => openAssistantIntegration(button.dataset.connectAssistant)));
 $('#triggerType').addEventListener('change', syncTriggerFields);
 $('#mappingMode').addEventListener('change', syncMappingMode);
 $('#addMappingRowBtn').addEventListener('click', () => addMappingRow());
@@ -1277,6 +1312,7 @@ try {
 } catch (error) { toast(`No se pudo importar: ${error.message}`); }
 setMappingEditor();
 renderProjects();
+selectAssistantProvider(selectedAssistantProvider);
 syncTriggerFields();
 $('#bleServiceUuid').value = driver.bleService;
 $('#bleCharacteristicUuid').value = driver.bleCharacteristic;

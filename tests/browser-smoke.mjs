@@ -116,6 +116,12 @@ try {
   assert.equal(await page.evaluate("document.querySelector('#newProjectBtn').textContent.includes('Crear proyecto')"), true, 'el CTA de crear queda en la cabecera');
   assert.equal(await page.evaluate("document.querySelectorAll('#tab-printer .device-card').length"), 4, 'muestra BLE, USB, Serie y RawBT como transportes disponibles');
   assert.equal(await page.evaluate("document.querySelector('.empty strong').textContent"), 'Todavía no tienes proyectos');
+  assert.equal(await page.evaluate("document.querySelectorAll('#homeIntegrations [data-connect-assistant]').length"), 3, 'muestra Antigravity, Codex y Claude debajo de los proyectos');
+  await page.evaluate("document.querySelector('[data-connect-assistant=claude]').click()");
+  assert.equal(await page.evaluate("document.querySelector('.section.active').id"), 'tab-integrations', 'Conectar desde inicio abre el flujo real de Integraciones');
+  assert.equal(await page.evaluate("document.querySelector('#claudeProvider').open"), true, 'la tarjeta de Claude selecciona su bloque de configuración');
+  assert.equal(await page.evaluate("document.querySelector('#generateAssistantCodeBtn').disabled"), true, 'el código requiere elegir un proyecto existente');
+  await page.evaluate("document.querySelector('[data-tab=projects]').click()");
   assert.equal(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"), '#c7ee70', 'la interfaz aplica el tema oscuro mate con acento mineral');
 
   await page.evaluate("document.querySelector('#newProjectBtn').click()");
@@ -154,6 +160,22 @@ try {
   assert.equal(await page.evaluate('window.__sseControlWorks'), true, 'el ajuste SSE solo aparece al elegir ese tipo de fuente');
   await waitFor('proyecto creado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador'"));
   assert.equal(await page.evaluate("document.querySelector('.app').classList.contains('project-editor-open')"), false, 'guardar restaura el modo normal');
+  await page.evaluate(`(() => {
+    window.__assistantDownloads = [];
+    window.__originalAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { window.__assistantDownloads.push(this.download); };
+    document.querySelector('[data-connect-assistant=codex]').click();
+  })()`);
+  assert.equal(await page.evaluate("document.querySelector('#integrationProjectSelect').options.length"), 2, 'el selector muestra el proyecto local disponible');
+  assert.equal(await page.evaluate("document.querySelector('#codexProvider').open"), true, 'Codex queda seleccionado desde su tarjeta de inicio');
+  assert.equal(await page.evaluate("document.querySelector('#assistantSetupTitle').textContent"), 'Configura Codex');
+  await page.evaluate("document.querySelector('#generateAssistantCodeBtn').click()");
+  await page.waitForSelector('#assistantCodeField:not([hidden])');
+  const accessCode = await page.evaluate("document.querySelector('#assistantAccessCode').value");
+  assert.match(accessCode, /^plp_[a-f0-9]{64}$/, 'genera un código aleatorio temporal para el proyecto');
+  assert.match(await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0].integration.assistantGrants[0].tokenHash"), /^[a-f0-9]{64}$/, 'almacena el hash del código, no el texto del código');
+  assert.match(await page.evaluate("window.__assistantDownloads[0]"), /^printlink-prueba-navegador-.*\.json$/, 'descarga el bundle local que consume MCP');
+  await page.evaluate("HTMLAnchorElement.prototype.click = window.__originalAnchorClick; delete window.__originalAnchorClick; document.querySelector('[data-tab=projects]').click()");
   await page.evaluate("document.querySelector('.project-more summary').click(); document.querySelector('[data-action=integration]').click()");
   await page.waitForSelector('#integrationDialog[open]');
   assert.match(await page.evaluate("document.querySelector('#integrationCode').value"), /printlink-sdk\.js/);

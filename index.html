@@ -83,27 +83,32 @@
 
         <section class="section" id="tab-integrations">
           <div class="section-head">
-            <div><span class="page-kicker">PRINTLINK <span aria-hidden="true">/</span> ASISTENTES</span><h2>Integraciones</h2><p>Conecta Antigravity, Claude Code o Codex a un único proyecto con un código local temporal.</p></div>
+            <div><span class="page-kicker">PRINTLINK <span aria-hidden="true">/</span> ASISTENTES</span><h2>Conecta tu asistente</h2><p>Elige herramienta y proyecto para generar un código temporal y configurar el servidor MCP local.</p></div>
+          </div>
+          <div class="assistant-choice-bar" role="group" aria-label="Elige un asistente">
+            <button class="assistant-choice" type="button" data-assistant-choice="antigravity" aria-pressed="true"><img src="./assets/assistants/antigravity.svg" alt=""><span>Antigravity</span></button>
+            <button class="assistant-choice" type="button" data-assistant-choice="codex" aria-pressed="false"><img class="monochrome" src="./assets/assistants/codex.svg" alt=""><span>Codex</span></button>
+            <button class="assistant-choice" type="button" data-assistant-choice="claude" aria-pressed="false"><img class="monochrome" src="./assets/assistants/claude.svg" alt=""><span>Claude Code</span></button>
           </div>
           <div class="project-layout">
             <article class="card pane">
-              <div class="pane-head"><div><div><h3>Acceso limitado a un proyecto</h3><p>El asistente puede leer y editar solo el proyecto seleccionado usando el servidor MCP local.</p></div></div></div>
+              <div class="pane-head"><div><span class="step-number">01</span><div><h3>Elige un proyecto</h3><p>El asistente solo podrá leer y editar el proyecto que selecciones.</p></div></div></div>
               <div class="form-grid">
-                <div class="field full"><label for="integrationProjectSelect">Proyecto</label><select id="integrationProjectSelect"><option value="">Selecciona un proyecto…</option></select></div>
+                <div class="field full"><label for="integrationProjectSelect">Proyecto de PrintLink</label><select id="integrationProjectSelect"><option value="">Selecciona un proyecto…</option></select></div>
                 <div class="field"><label for="assistantCodeLifetime">Vigencia del código</label><select id="assistantCodeLifetime"><option value="1">1 hora</option><option value="4" selected>4 horas</option><option value="12">12 horas</option><option value="24">24 horas</option></select></div>
-                <div class="field"><label>&nbsp;</label><button class="btn primary" id="generateAssistantCodeBtn" type="button">Generar código temporal</button></div>
-                <div class="field full" id="assistantCodeField" hidden><label for="assistantAccessCode">Código de acceso · se muestra una sola vez</label><textarea id="assistantAccessCode" rows="2" readonly spellcheck="false"></textarea><div class="toolbar"><button class="btn small" id="copyAssistantCodeBtn" type="button">Copiar código</button><span class="hint" id="assistantCodeStatus"></span></div></div>
-                <div class="field full"><div class="toolbar"><button class="btn" id="exportAssistantBundleBtn" type="button">Exportar proyecto para MCP</button><label class="btn" for="assistantBundleFile">Importar cambios del asistente</label><input id="assistantBundleFile" type="file" accept="application/json,.json" hidden></div><span class="hint" id="assistantBundleStatus">El archivo se guarda localmente. Las respuestas de MCP pueden aparecer en la conversación y llegar al proveedor si el modelo del asistente es remoto.</span></div>
+                <div class="field"><label>&nbsp;</label><button class="btn primary" id="generateAssistantCodeBtn" type="button">Generar código y archivo</button></div>
+                <div class="field full" id="assistantCodeField" hidden><label for="assistantAccessCode">Código temporal · se muestra una sola vez</label><textarea id="assistantAccessCode" rows="2" readonly spellcheck="false"></textarea><div class="toolbar"><button class="btn small" id="copyAssistantCodeBtn" type="button">Copiar código</button><span class="hint" id="assistantCodeStatus"></span></div></div>
+                <div class="field full"><div class="toolbar"><button class="btn" id="exportAssistantBundleBtn" type="button">Volver a exportar proyecto</button><label class="btn" for="assistantBundleFile">Importar cambios del asistente</label><input id="assistantBundleFile" type="file" accept="application/json,.json" hidden></div><span class="hint" id="assistantBundleStatus">El archivo local conecta MCP con el proyecto. Si el modelo del asistente es remoto, sus respuestas pueden llegar al proveedor.</span></div>
               </div>
-              <div class="disclaimer">El código solo autoriza el proyecto incluido en el archivo local, y caduca. El servidor lee únicamente la configuración necesaria y redacta credenciales de URLs. Para revocarlo de inmediato, reexporta el proyecto y reemplaza el archivo local usado por MCP. GitHub Pages no aloja el servidor; debe correr en tu equipo.</div>
+              <div class="disclaimer">El código autoriza solo el proyecto incluido en el archivo descargado y caduca. GitHub Pages no aloja el servidor MCP: corre en tu equipo. Para revocar un acceso antes, reemplaza el archivo local que usa MCP.</div>
               <div class="assistant-grants" id="assistantGrantList" aria-live="polite"></div>
             </article>
             <article class="card pane">
-              <div class="pane-head"><div><div><h3>Configura tu asistente</h3><p>Agrega el servidor local MCP al asistente que usarás con este proyecto.</p></div></div></div>
-              <details class="assistant-provider" open><summary>Antigravity</summary><p>Agrega este bloque a <code>mcp_config.json</code> y reemplaza las rutas y el código temporal.</p><textarea id="antigravityConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="antigravityConfig" type="button">Copiar configuración</button></details>
-              <details class="assistant-provider"><summary>Claude Code</summary><p>Guárdalo en <code>.mcp.json</code> del proyecto de trabajo. Acepta el servidor local en Claude Code.</p><textarea id="claudeConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="claudeConfig" type="button">Copiar configuración</button></details>
-              <details class="assistant-provider"><summary>Codex / OpenAI</summary><p>Añade el bloque TOML a <code>~/.codex/config.toml</code> o al archivo de proyecto confiable.</p><textarea id="codexConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="codexConfig" type="button">Copiar configuración</button></details>
-              <p class="hint">Los cambios del asistente se guardan en el archivo MCP local. Importa ese archivo en PrintLink para aplicarlos al navegador. Las respuestas MCP se comparten con el modelo elegido; si es remoto, el proveedor puede recibir los datos del proyecto. No se incluyen secretos URL en esas respuestas.</p>
+              <div class="pane-head"><div><span class="step-number">02</span><div><h3 id="assistantSetupTitle">Configura Antigravity</h3><p id="assistantSetupDescription">Agrega el servidor MCP local al asistente elegido.</p></div></div></div>
+              <details class="assistant-provider" id="antigravityProvider" data-assistant-provider="antigravity" open><summary>Antigravity</summary><p>Agrega este bloque a <code>mcp_config.json</code> y reemplaza las rutas y el código temporal.</p><textarea id="antigravityConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="antigravityConfig" type="button">Copiar configuración</button></details>
+              <details class="assistant-provider" id="claudeProvider" data-assistant-provider="claude"><summary>Claude Code</summary><p>Guárdalo en <code>.mcp.json</code> del proyecto de trabajo. Acepta el servidor local en Claude Code.</p><textarea id="claudeConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="claudeConfig" type="button">Copiar configuración</button></details>
+              <details class="assistant-provider" id="codexProvider" data-assistant-provider="codex"><summary>Codex / OpenAI</summary><p>Añade el bloque TOML a <code>~/.codex/config.toml</code> o al archivo de proyecto confiable.</p><textarea id="codexConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="codexConfig" type="button">Copiar configuración</button></details>
+              <p class="hint">Al terminar, importa en PrintLink el archivo JSON actualizado por MCP. Revisa los cambios antes de conectar el origen o imprimir.</p>
             </article>
           </div>
         </section>
@@ -118,6 +123,14 @@
               <div class="pane-head"><div><div><h3>Todos tus proyectos</h3><p id="projectsDescription">Se guardan en este dispositivo; puedes compartir una configuración con un enlace.</p></div></div><span class="badge" id="projectsBadge">0 proyectos</span></div>
               <div class="project-list" id="projectList"></div>
               <div class="disclaimer">Un enlace comparte la configuración para importar una copia; no comparte pedidos ni credenciales. Revisa la URL y el mapeo antes de compartir.</div>
+              <section class="home-integration-panel" id="homeIntegrations" aria-labelledby="homeIntegrationsTitle">
+                <div class="home-integration-head"><div><span class="page-kicker">INTEGRACIONES</span><h3 id="homeIntegrationsTitle">Conecta un asistente de IA</h3><p>Elige la herramienta; después selecciona el proyecto y genera su código temporal.</p></div><span class="badge">MCP local</span></div>
+                <div class="assistant-home-grid">
+                  <article class="assistant-home-card"><div class="assistant-brand"><img src="./assets/assistants/antigravity.svg" alt=""><div><strong>Antigravity</strong><small>Google</small></div></div><button class="btn small assistant-connect-btn" data-connect-assistant="antigravity" type="button">Conectar <span aria-hidden="true">→</span></button></article>
+                  <article class="assistant-home-card"><div class="assistant-brand"><img class="monochrome" src="./assets/assistants/codex.svg" alt=""><div><strong>Codex</strong><small>OpenAI</small></div></div><button class="btn small assistant-connect-btn" data-connect-assistant="codex" type="button">Conectar <span aria-hidden="true">→</span></button></article>
+                  <article class="assistant-home-card"><div class="assistant-brand"><img class="monochrome" src="./assets/assistants/claude.svg" alt=""><div><strong>Claude Code</strong><small>Anthropic</small></div></div><button class="btn small assistant-connect-btn" data-connect-assistant="claude" type="button">Conectar <span aria-hidden="true">→</span></button></article>
+                </div>
+              </section>
             </article>
             <article class="card pane editor-pane" id="editorCard" hidden>
               <div class="pane-head editor-head"><div><div><h3 id="editorTitle">Nuevo proyecto</h3><p>Empieza con lo básico; las opciones técnicas están identificadas como avanzadas.</p></div></div><button class="btn small" id="projectsBackBtn" type="button">← Tus proyectos</button></div>
