@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d1117">
+  <meta name="theme-color" content="#f5f7fa">
   <meta name="description" content="Conecta fuentes de eventos con impresoras térmicas ESC/POS desde el navegador.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./document-designer.css">
   <link rel="stylesheet" href="./connector-mapping.css">
   <link rel="stylesheet" href="./app.css">
-  <title>PrintLink — Workbench de impresión</title>
+  <title>PrintLink — Impresión desde el navegador</title>
 </head>
 <body>
   <div class="app">
@@ -19,7 +19,7 @@
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none"><path d="M5 7.5h14v10H5zM8 4.5h8v3M8 17.5v2h8v-2M8.5 11h7M8.5 14h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </div>
-        <div><h1>PrintLink <span>/ WORKBENCH</span></h1><small>Control de eventos · salida ESC/POS</small></div>
+        <div><h1>PrintLink</h1><small>Impresión desde el navegador</small></div>
       </div>
       <div class="top-actions">
         <span class="system-pill"><i class="status-dot neutral"></i>Configuración local</span>
@@ -30,20 +30,19 @@
 
     <div class="layout">
       <aside class="sidebar">
-        <div class="dock-label">ESPACIOS</div>
+        <div class="dock-label">SECCIONES</div>
         <nav class="nav" aria-label="Secciones">
-          <button class="active" data-tab="monitor"><span class="nav-icon">◉</span><span>Monitor</span><kbd>1</kbd></button>
-          <button data-tab="projects"><span class="nav-icon">⌘</span><span>Proyectos</span><kbd>2</kbd></button>
-          <button data-tab="printer"><span class="nav-icon">▤</span><span>Impresora</span><kbd>3</kbd></button>
+          <button class="active" data-tab="monitor">Monitor</button>
+          <button data-tab="projects">Proyectos</button>
+          <button data-tab="printer">Impresora</button>
         </nav>
-        <div class="side-note"><strong>Modelo de ejecución</strong>Las fuentes se consultan desde este navegador. No hay un servidor PrintLink recibiendo webhooks.</div>
-        <div class="side-foot"><span class="status-dot neutral"></span><span>Datos guardados en este dispositivo</span></div>
+        <div class="side-note"><strong>Uso local</strong>Los datos se guardan en este dispositivo. Las fuentes se consultan desde este navegador.</div>
       </aside>
 
       <main class="main">
         <section class="section active" id="tab-monitor">
           <div class="section-head">
-            <div><div class="eyebrow">01 / OBSERVABILIDAD</div><h2>Monitor</h2><p>Estados y resultados de operaciones reales en esta sesión.</p></div>
+            <div><h2>Monitor</h2><p>Revisa eventos y envía tickets desde esta sesión.</p></div>
             <div class="monitor-controls">
               <label class="sr-only" for="monitorProjectSelect">Proyecto para probar o procesar</label>
               <select id="monitorProjectSelect" aria-label="Proyecto activo"><option value="">Selecciona un proyecto…</option></select>
@@ -62,20 +61,20 @@
 
           <div class="workbench-grid">
             <article class="card pane event-pane">
-              <div class="pane-head"><div><span class="pane-index">A</span><div><h3>Registro de actividad</h3><p>Entradas de conectores, mapeos, errores y envíos.</p></div></div><span class="badge">SESIÓN</span></div>
+              <div class="pane-head"><div><div><h3>Actividad</h3><p>Eventos, conexiones y resultados de impresión.</p></div></div></div>
               <div class="console" id="console" aria-live="polite"></div>
               <div class="pane-foot"><span id="sourceRuntime">Sin fuente activa.</span><button class="btn small" id="clearLogBtn" type="button">Limpiar</button></div>
             </article>
 
             <article class="card pane manual-pane">
-              <div class="pane-head"><div><span class="pane-index">B</span><div><h3>Entrada manual</h3><p>Pega un evento JSON real y envíalo al mapeo del proyecto seleccionado.</p></div></div><span class="badge">LOCAL</span></div>
+              <div class="pane-head"><div><div><h3>Procesar evento</h3><p>Pega un evento JSON para el proyecto seleccionado.</p></div></div></div>
               <label class="field-label" for="manualEventJson">Evento JSON</label>
               <textarea id="manualEventJson" class="code-input" spellcheck="false" placeholder='{"order":{"id":"A-1048","customer":"Ana"}}' aria-describedby="manualEventHint"></textarea>
               <div class="manual-actions"><span class="hint" id="manualEventHint">Si hay impresora conectada, el evento puede generar un ticket físico.</span><button class="btn primary" id="manualEventBtn" type="button">Procesar evento</button></div>
             </article>
 
             <article class="card pane preview-pane">
-              <div class="pane-head"><div><span class="pane-index">C</span><div><h3>Vista del ticket</h3><p id="previewDescription">Marcadores de plantilla; todavía no se ha procesado un evento.</p></div></div><span class="badge">ESC/POS</span></div>
+              <div class="pane-head"><div><div><h3>Vista del ticket</h3><p id="previewDescription">Marcadores de plantilla; todavía no se ha procesado un evento.</p></div></div></div>
               <div class="preview" id="ticketPreview">Guarda un proyecto para ver su estructura de impresión.</div>
             </article>
           </div>
@@ -83,17 +82,17 @@
 
         <section class="section" id="tab-projects">
           <div class="section-head">
-            <div><div class="eyebrow">02 / CONFIGURACIÓN</div><h2>Proyectos</h2><p>Define una fuente, el mapeo de datos y la plantilla que se enviará a la impresora.</p></div>
+            <div><h2>Proyectos</h2><p>Organiza el origen de datos, el mapeo y el formato de tus tickets.</p></div>
             <button class="btn primary" id="newProjectBtn" type="button">＋ Nuevo proyecto</button>
           </div>
           <div class="project-layout">
             <article class="card pane project-list-pane">
-              <div class="pane-head"><div><span class="pane-index">A</span><div><h3>Proyectos guardados</h3><p id="projectsDescription">Se almacenan en este navegador.</p></div></div><span class="badge" id="projectsBadge">0 proyectos</span></div>
+              <div class="pane-head"><div><div><h3>Proyectos guardados</h3><p id="projectsDescription">Se almacenan en este navegador.</p></div></div><span class="badge" id="projectsBadge">0 proyectos</span></div>
               <div class="project-list" id="projectList"></div>
               <div class="disclaimer">Compartir incluye URL, mapeo y plantilla. No incluyas credenciales ni secretos en el enlace.</div>
             </article>
             <article class="card pane editor-pane" id="editorCard">
-              <div class="pane-head"><div><span class="pane-index">B</span><div><h3 id="editorTitle">Crear proyecto</h3><p>Configura un flujo verificable, no una demostración automática.</p></div></div><span class="badge">EDITOR</span></div>
+              <div class="pane-head"><div><div><h3 id="editorTitle">Crear proyecto</h3><p>Configura el origen, los datos y el formato del ticket.</p></div></div></div>
               <form id="projectForm" class="form-grid">
                 <div class="field full"><label for="projectName">Nombre del proyecto</label><input id="projectName" required maxlength="70" placeholder="Pedidos de la tienda"></div>
                 <div class="field"><label for="triggerType">Origen</label><select id="triggerType"><option value="rest">Consulta REST (GET)</option><option value="sse">Server-Sent Events</option><option value="websocket">WebSocket</option><option value="manual">Manual · JSON desde este dispositivo</option></select></div>
@@ -103,7 +102,7 @@
 
                 <div class="field full">
                   <section class="mapping-panel" aria-labelledby="mappingTitle">
-                    <div class="mapping-heading"><div><h3 id="mappingTitle">Mapeo de datos</h3><p>Relaciona campos del evento con las variables de la plantilla.</p></div><span class="badge">TRANSFORMACIÓN</span></div>
+                    <div class="mapping-heading"><div><h3 id="mappingTitle">Mapeo de datos</h3><p>Relaciona campos del evento con las variables del ticket.</p></div></div>
                     <div class="mapping-mode"><label for="mappingMode">Modo</label><select id="mappingMode"><option value="visual">Visual · sin código</option><option value="script">JavaScript · script aislado</option></select></div>
                     <div id="mappingVisualPanel">
                       <div class="mapping-panel-head"><div><strong>Campos de salida</strong><p>Ejemplo: <code>numero</code> ← <code>order.id</code></p></div><button class="btn small" type="button" id="addMappingRowBtn">＋ Añadir campo</button></div>
@@ -168,15 +167,15 @@ Pedido #{{numero}}
         </section>
 
         <section class="section" id="tab-printer">
-          <div class="section-head"><div><div class="eyebrow">03 / DISPOSITIVOS</div><h2>Impresora</h2><p>Selecciona un transporte compatible con ESC/POS y verifica el envío desde este dispositivo.</p></div><span class="status"><i class="status-dot neutral" id="deviceDot"></i><span id="deviceStatus">Sin conexión</span></span></div>
+          <div class="section-head"><div><h2>Impresora</h2><p>Conecta una impresora y verifica el envío desde este dispositivo.</p></div><span class="status"><i class="status-dot neutral" id="deviceDot"></i><span id="deviceStatus">Sin conexión</span></span></div>
           <div class="printer-grid">
-            <article class="card pane device-card"><div class="pane-head"><div><span class="pane-index">A</span><div><h3>Bluetooth LE</h3><p>Web Bluetooth · Chrome/Edge en contexto seguro.</p></div></div><span class="badge">BLE</span></div><p>Busca impresoras BLE con servicio y característica de escritura compatibles. La mayoría de impresoras Bluetooth clásico SPP no funciona desde Web Bluetooth.</p><button class="btn primary full" id="bluetoothBtn" type="button">Vincular por Bluetooth</button></article>
-            <article class="card pane device-card"><div class="pane-head"><div><span class="pane-index">B</span><div><h3>USB</h3><p>WebUSB · dispositivo con endpoint de salida accesible.</p></div></div><span class="badge">USB</span></div><p>El navegador abre un selector de dispositivo. La compatibilidad depende de que el sistema y el controlador expongan el dispositivo a WebUSB.</p><button class="btn full" id="usbBtn" type="button">Vincular por USB</button></article>
-            <article class="card pane device-card"><div class="pane-head"><div><span class="pane-index">C</span><div><h3>RawBT</h3><p>Puente Android · requiere RawBT instalada.</p></div></div><span class="badge">ANDROID</span></div><p>Envía el trabajo mediante el esquema <code>rawbt:base64,</code>. PrintLink inicia el traspaso; la app RawBT muestra el resultado.</p><button class="btn full" id="rawbtBtn" type="button">Seleccionar RawBT</button></article>
+            <article class="card pane device-card"><div class="pane-head"><div><div><h3>Bluetooth LE</h3><p>Web Bluetooth · Chrome/Edge en contexto seguro.</p></div></div></div><p>Busca impresoras BLE compatibles. La mayoría de impresoras Bluetooth clásico SPP no funciona desde Web Bluetooth.</p><button class="btn primary full" id="bluetoothBtn" type="button">Vincular por Bluetooth</button></article>
+            <article class="card pane device-card"><div class="pane-head"><div><div><h3>USB</h3><p>WebUSB · dispositivo con endpoint de salida accesible.</p></div></div></div><p>El navegador abre un selector de dispositivo. La compatibilidad depende del sistema y del controlador.</p><button class="btn full" id="usbBtn" type="button">Vincular por USB</button></article>
+            <article class="card pane device-card"><div class="pane-head"><div><div><h3>RawBT</h3><p>Puente Android · requiere RawBT instalada.</p></div></div></div><p>PrintLink inicia el envío y RawBT muestra el resultado en Android.</p><button class="btn full" id="rawbtBtn" type="button">Seleccionar RawBT</button></article>
           </div>
           <div class="printer-lower-grid">
             <article class="card pane">
-              <div class="pane-head"><div><span class="pane-index">D</span><div><h3>Perfil Bluetooth LE</h3><p>Configura los UUID indicados por el fabricante de tu impresora.</p></div></div><span class="badge">LOCAL</span></div>
+              <div class="pane-head"><div><div><h3>Perfil Bluetooth LE</h3><p>Configura los UUID indicados por el fabricante de tu impresora.</p></div></div></div>
               <div class="form-grid ble-form">
                 <div class="field"><label for="bleServiceUuid">UUID del servicio</label><input id="bleServiceUuid" autocomplete="off" spellcheck="false" placeholder="0000ae30-0000-1000-8000-00805f9b34fb"></div>
                 <div class="field"><label for="bleCharacteristicUuid">UUID de escritura</label><input id="bleCharacteristicUuid" autocomplete="off" spellcheck="false" placeholder="0000ae01-0000-1000-8000-00805f9b34fb"></div>
@@ -185,7 +184,7 @@ Pedido #{{numero}}
               <div class="disclaimer">Se solicita permiso para los servicios comunes y el UUID configurado. El protocolo varía por modelo; guarda el UUID antes de vincular.</div>
             </article>
             <article class="card pane">
-              <div class="pane-head"><div><span class="pane-index">E</span><div><h3>Estado y diagnóstico</h3><p>El envío solo se confirma cuando el transporte acepta los datos.</p></div></div><span class="badge" id="deviceTypeBadge">NAVEGADOR</span></div>
+              <div class="pane-head"><div><div><h3>Estado y diagnóstico</h3><p>Comprueba las capacidades del navegador y prueba la impresora.</p></div></div><span class="badge" id="deviceTypeBadge">NAVEGADOR</span></div>
               <p id="capabilityText">Detectando capacidades del navegador…</p>
               <div class="toolbar"><button class="btn" id="disconnectBtn" type="button">Desconectar</button><button class="btn primary" id="printDeviceTestBtn" type="button">Imprimir ticket de prueba</button></div>
               <div class="disclaimer">Bluetooth y USB requieren HTTPS o localhost y navegador compatible. RawBT solo funciona en Android con la app instalada.</div>
