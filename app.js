@@ -14,6 +14,13 @@ let designer = null;
 let eventsProcessed = 0;
 let ticketsSent = 0;
 let printQueue = Promise.resolve();
+const STARTER_MAPPING = [
+  { target: 'titulo', path: 'event.type' },
+  { target: 'numero', path: 'event.order_number' },
+  { target: 'fecha', path: 'created_at' },
+  { target: 'detalle', path: 'event.items_summary' },
+  { target: 'qr', path: 'event.qr' }
+];
 
 function toast(message) {
   toastNode.textContent = message;
@@ -129,7 +136,16 @@ function renderProjects() {
   if (!projects.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
-    empty.textContent = 'Aún no hay proyectos. Crea uno para conectar una fuente o procesar un evento JSON manual.';
+    const title = document.createElement('strong');
+    title.textContent = 'Todavía no tienes proyectos';
+    const description = document.createElement('p');
+    description.textContent = 'Crea uno para conectar una API o empezar con un evento JSON manual. La configuración se guarda en este dispositivo.';
+    const create = document.createElement('button');
+    create.type = 'button';
+    create.className = 'btn primary small';
+    create.dataset.createProject = 'true';
+    create.textContent = '＋ Crear mi primer proyecto';
+    empty.append(title, description, create);
     list.append(empty);
     $('#ticketPreview').textContent = 'Guarda un proyecto para ver su estructura de impresión.';
     $('#previewDescription').textContent = 'Sin evento procesado.';
@@ -145,7 +161,9 @@ function renderProjects() {
     const name = document.createElement('strong');
     name.textContent = project.name;
     const detail = document.createElement('small');
-    detail.textContent = `${project.source.type.toUpperCase()} · ${project.source.url || 'evento manual'}`;
+    detail.textContent = project.source.type === 'manual'
+      ? 'Manual · recibe JSON desde este dispositivo'
+      : `${project.source.type.toUpperCase()} · ${safeSourceLabel(project.source.url)}`;
     info.append(name, detail);
     const actions = document.createElement('div');
     actions.className = 'project-actions';
@@ -171,6 +189,17 @@ function actionButton(text, action, id, className = 'small') {
   button.dataset.action = action;
   button.dataset.id = id;
   return button;
+}
+
+function safeSourceLabel(value) {
+  try {
+    const source = new URL(value);
+    source.username = '';
+    source.password = '';
+    source.search = '';
+    source.hash = '';
+    return source.host + source.pathname;
+  } catch { return 'URL configurada'; }
 }
 
 function textPreview(template, data = null) {
@@ -203,10 +232,29 @@ function resetForm() {
   $('#projectForm').reset();
   $('#pollInterval').value = '15';
   $('#processInitialRead').checked = false;
-  $('#editorTitle').textContent = 'Crear proyecto';
+  $('#editorTitle').textContent = 'Nuevo proyecto';
   syncTriggerFields();
-  setMappingEditor({ mode: 'visual', fields: [], script: DEFAULT_SCRIPT });
+  setMappingEditor({ mode: 'visual', fields: STARTER_MAPPING, script: DEFAULT_SCRIPT });
   designer.setTemplate($('#ticketTemplate').value);
+}
+
+function openProjectEditor(project = null) {
+  $('#projectsPageHead').hidden = true;
+  $('#projectHome').hidden = true;
+  $('#editorCard').hidden = false;
+  if (project) fillForm(project);
+  else {
+    resetForm();
+    $('#projectName').focus();
+    $('#editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function closeProjectEditor() {
+  resetForm();
+  $('#editorCard').hidden = true;
+  $('#projectHome').hidden = false;
+  $('#projectsPageHead').hidden = false;
 }
 
 function syncTriggerFields() {
@@ -461,19 +509,24 @@ $('#projectForm').addEventListener('submit', event => {
     log(`Proyecto guardado localmente: ${project.name}.`, 'ok');
     showPreview(project);
     resetForm();
+    $('#editorCard').hidden = true;
+    $('#projectHome').hidden = false;
+    $('#projectsPageHead').hidden = false;
     updateConnectorSummary();
     toast('Proyecto guardado en este dispositivo.');
   } catch (error) { toast(error.message); }
 });
-$('#cancelEditBtn').addEventListener('click', resetForm);
-$('#newProjectBtn').addEventListener('click', () => { resetForm(); $('#projectName').focus(); $('#editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+$('#cancelEditBtn').addEventListener('click', closeProjectEditor);
+$('#projectsBackBtn').addEventListener('click', closeProjectEditor);
+$('#newProjectBtn').addEventListener('click', () => openProjectEditor());
 $('#projectList').addEventListener('click', async event => {
+  if (event.target.closest('[data-create-project]')) return openProjectEditor();
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const { action, id } = button.dataset;
   const project = projectManager.get(id);
   if (!project) return;
-  if (action === 'edit') fillForm(project);
+  if (action === 'edit') openProjectEditor(project);
   if (action === 'delete') {
     if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
     try {
@@ -494,11 +547,17 @@ $('#projectList').addEventListener('click', async event => {
   if (action === 'share') {
     try {
       const link = projectManager.makeShareUrl(id);
-      await navigator.clipboard.writeText(link);
-      toast('Enlace de importación copiado al portapapeles.');
+      if (navigator.share) {
+        await navigator.share({ title: `${project.name} · PrintLink`, text: 'Importa una copia de esta configuración de proyecto.', url: link });
+        toast('Enlace listo para compartir.');
+      } else {
+        await navigator.clipboard.writeText(link);
+        toast('Enlace de importación copiado al portapapeles.');
+      }
       log(`Enlace de importación creado para ${project.name}.`, 'ok');
     } catch (error) {
-      if (error.name === 'NotAllowedError') toast('El navegador no permitió copiar. Revisa el permiso del portapapeles.');
+      if (error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') toast(navigator.share ? 'El navegador no permitió abrir el menú para compartir.' : 'El navegador no permitió copiar. Revisa el permiso del portapapeles.');
       else toast(error.message);
     }
   }

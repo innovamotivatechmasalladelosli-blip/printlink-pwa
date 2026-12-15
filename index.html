@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f7fa">
+  <meta name="theme-color" content="#0b0e14">
   <meta name="description" content="Conecta fuentes de eventos con impresoras térmicas ESC/POS desde el navegador.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -32,15 +32,15 @@
       <aside class="sidebar">
         <div class="dock-label">SECCIONES</div>
         <nav class="nav" aria-label="Secciones">
-          <button class="active" data-tab="monitor">Monitor</button>
-          <button data-tab="projects">Proyectos</button>
+          <button class="active" data-tab="projects">Tus proyectos</button>
+          <button data-tab="monitor">Monitor</button>
           <button data-tab="printer">Impresora</button>
         </nav>
         <div class="side-note"><strong>Uso local</strong>Los datos se guardan en este dispositivo. Las fuentes se consultan desde este navegador.</div>
       </aside>
 
       <main class="main">
-        <section class="section active" id="tab-monitor">
+        <section class="section" id="tab-monitor">
           <div class="section-head">
             <div><h2>Monitor</h2><p>Revisa eventos y envía tickets desde esta sesión.</p></div>
             <div class="monitor-controls">
@@ -80,32 +80,40 @@
           </div>
         </section>
 
-        <section class="section" id="tab-projects">
-          <div class="section-head">
-            <div><h2>Proyectos</h2><p>Organiza el origen de datos, el mapeo y el formato de tus tickets.</p></div>
-            <button class="btn primary" id="newProjectBtn" type="button">＋ Nuevo proyecto</button>
+        <section class="section active" id="tab-projects">
+          <div class="section-head" id="projectsPageHead">
+            <div><h2>Tus proyectos</h2><p>Conecta tus fuentes y prepara tickets para cada flujo de trabajo.</p></div>
+            <button class="btn primary" id="newProjectBtn" type="button">＋ Crear proyecto</button>
           </div>
           <div class="project-layout">
-            <article class="card pane project-list-pane">
-              <div class="pane-head"><div><div><h3>Proyectos guardados</h3><p id="projectsDescription">Se almacenan en este navegador.</p></div></div><span class="badge" id="projectsBadge">0 proyectos</span></div>
+            <article class="card pane project-list-pane" id="projectHome">
+              <div class="pane-head"><div><div><h3>Todos tus proyectos</h3><p id="projectsDescription">Se guardan en este dispositivo; puedes compartir una configuración con un enlace.</p></div></div><span class="badge" id="projectsBadge">0 proyectos</span></div>
               <div class="project-list" id="projectList"></div>
-              <div class="disclaimer">Compartir incluye URL, mapeo y plantilla. No incluyas credenciales ni secretos en el enlace.</div>
+              <div class="disclaimer">Un enlace comparte la configuración para importar una copia; no comparte pedidos ni credenciales. Revisa la URL y el mapeo antes de compartir.</div>
             </article>
-            <article class="card pane editor-pane" id="editorCard">
-              <div class="pane-head"><div><div><h3 id="editorTitle">Crear proyecto</h3><p>Configura el origen, los datos y el formato del ticket.</p></div></div></div>
+            <article class="card pane editor-pane" id="editorCard" hidden>
+              <div class="pane-head editor-head"><div><div><h3 id="editorTitle">Nuevo proyecto</h3><p>Empieza con lo básico; las opciones técnicas están identificadas como avanzadas.</p></div></div><button class="btn small" id="projectsBackBtn" type="button">← Tus proyectos</button></div>
               <form id="projectForm" class="form-grid">
+                <div class="setup-intro full"><strong>Configúralo en tres pasos</strong><span>1. Elige de dónde llegan los datos · 2. Relaciona sus campos · 3. Ajusta el ticket. Puedes guardar y editar después.</span></div>
+                <section class="setup-step full" aria-labelledby="sourceStepTitle">
+                  <div class="setup-step-head"><span class="step-number">01</span><div><h4 id="sourceStepTitle">Conecta una fuente</h4><p>Elige cómo llegarán los eventos a este proyecto.</p></div></div>
+                  <div class="step-fields">
                 <div class="field full"><label for="projectName">Nombre del proyecto</label><input id="projectName" required maxlength="70" placeholder="Pedidos de la tienda"></div>
-                <div class="field"><label for="triggerType">Origen</label><select id="triggerType"><option value="rest">Consulta REST (GET)</option><option value="sse">Server-Sent Events</option><option value="websocket">WebSocket</option><option value="manual">Manual · JSON desde este dispositivo</option></select></div>
+                <div class="field"><label for="triggerType">Tipo de conexión</label><select id="triggerType"><optgroup label="Básico"><option value="rest">API REST · consultar cada cierto tiempo</option><option value="manual">Manual · pegar un evento JSON</option></optgroup><optgroup label="Avanzado · tiempo real"><option value="sse">Server-Sent Events (SSE)</option><option value="websocket">WebSocket</option></optgroup></select><span class="hint">Si no sabes cuál elegir, empieza con REST o Manual.</span></div>
                 <div class="field" id="intervalField"><label for="pollInterval">Intervalo (segundos)</label><input id="pollInterval" type="number" min="5" max="3600" value="15"></div>
-                <div class="field full" id="urlField"><label for="sourceUrl">URL de la fuente</label><input id="sourceUrl" type="url" placeholder="https://api.ejemplo.com/events"><span class="hint">REST requiere JSON y CORS; SSE/WebSocket debe aceptar conexiones desde el origen de esta app.</span></div>
+                <div class="field full" id="urlField"><label for="sourceUrl">URL de la fuente</label><input id="sourceUrl" type="url" placeholder="https://api.ejemplo.com/events"><span class="hint">REST requiere JSON y CORS. SSE y WebSocket requieren un endpoint compatible. No incluyas claves ni contraseñas en la URL.</span></div>
                 <div class="field full hidden" id="restInitialField"><label class="check-row"><input id="processInitialRead" type="checkbox"><span>Procesar la primera respuesta REST</span></label><span class="hint">Desactivado evita reimprimir datos históricos; actívalo si la respuesta inicial contiene el evento que necesitas.</span></div>
+                  </div>
+                </section>
 
-                <div class="field full">
+                <section class="setup-step full" aria-labelledby="mappingStepTitle">
+                  <div class="setup-step-head"><span class="step-number">02</span><div><h4 id="mappingStepTitle">Relaciona los datos</h4><p>El modo visual es para empezar sin programar. Ajusta las rutas a los campos que envía tu servicio.</p></div></div>
+                  <div class="field full">
                   <section class="mapping-panel" aria-labelledby="mappingTitle">
                     <div class="mapping-heading"><div><h3 id="mappingTitle">Mapeo de datos</h3><p>Relaciona campos del evento con las variables del ticket.</p></div></div>
-                    <div class="mapping-mode"><label for="mappingMode">Modo</label><select id="mappingMode"><option value="visual">Visual · sin código</option><option value="script">JavaScript · script aislado</option></select></div>
+                    <div class="mapping-mode"><label for="mappingMode">Modo</label><select id="mappingMode"><option value="visual">Visual · sin código</option><option value="script">Avanzado · JavaScript aislado</option></select><span class="hint">Empieza con el modo visual; no necesitas escribir código.</span></div>
                     <div id="mappingVisualPanel">
-                      <div class="mapping-panel-head"><div><strong>Campos de salida</strong><p>Ejemplo: <code>numero</code> ← <code>order.id</code></p></div><button class="btn small" type="button" id="addMappingRowBtn">＋ Añadir campo</button></div>
+                      <div class="mapping-panel-head"><div><strong>Campos de salida</strong><p>Trae rutas de ejemplo editables, como <code>numero</code> ← <code>event.order_number</code>; cámbialas para que coincidan con tu JSON.</p></div><button class="btn small" type="button" id="addMappingRowBtn">＋ Añadir campo</button></div>
                       <div class="mapping-rows" id="mappingRows"></div>
                       <datalist id="mappingPathSuggestions"></datalist>
                     </div>
@@ -128,8 +136,11 @@
                     </details>
                     <p class="mapping-security">Los scripts corren en un Web Worker aislado sin APIs de red comunes, con límite de 1.5 s. Al compartir el proyecto, el script se incluye en el enlace.</p>
                   </section>
-                </div>
+                  </div>
+                </section>
 
+                <section class="setup-step full" aria-labelledby="ticketStepTitle">
+                  <div class="setup-step-head"><span class="step-number">03</span><div><h4 id="ticketStepTitle">Diseña tu ticket</h4><p>Personaliza el contenido y el papel; los campos se rellenan con cada evento.</p></div></div>
                 <div class="field full"><label>Diseño del ticket</label><div class="designer-shell">
                   <div class="designer-settings">
                     <div class="field"><label for="designerPrinterSelect">Impresora de destino</label><select id="designerPrinterSelect"><option value="">Selecciona una impresora…</option></select><p class="designer-printer-status" id="designerPrinterStatus">Conecta o elige una impresora autorizada.</p></div>
@@ -160,7 +171,8 @@ Pedido #{{numero}}
 
 </textarea><span class="hint">Etiquetas disponibles: [B]negritas[/B], [BIG]texto grande[/BIG], [CENTER]centrado[/CENTER] y [QR:contenido].</span></details>
                 </div>
-                <div class="field full"><div class="toolbar"><button class="btn primary" type="submit">Guardar proyecto</button><button class="btn" type="button" id="cancelEditBtn">Limpiar</button></div></div>
+                <div class="field full"><div class="toolbar"><button class="btn primary" type="submit">Guardar proyecto</button><button class="btn" type="button" id="cancelEditBtn">Cancelar</button></div></div>
+                </section>
               </form>
             </article>
           </div>
