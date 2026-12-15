@@ -695,4 +695,8 @@ updatePrinter('disconnected', '—');
 const features = [`Web Bluetooth: ${navigator.bluetooth ? 'disponible' : 'no disponible'}`, `WebUSB: ${navigator.usb ? 'disponible' : 'no disponible'}`, `RawBT: ${/Android/i.test(navigator.userAgent) ? 'Android detectado' : 'requiere Android'}`];
 $('#capabilityText').textContent = features.join(' · ');
 log('PrintLink listo. La actividad del monitor se genera con conectores reales o JSON enviado manualmente.', 'ok');
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(error => log(`No se pudo activar el modo offline: ${error.message}`, 'error'));
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+    .then(registration => registration.update())
+    .catch(error => log(`No se pudo activar el modo offline: ${error.message}`, 'error'));
+}

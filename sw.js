@@ -1,4 +1,4 @@
-const CACHE_NAME = 'printlink-shell-v8';
+const CACHE_NAME = 'printlink-shell-v9';
 const APP_SHELL = [
   './', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png',
   './app.css', './app.js', './project-manager.js', './connector-engine.js', './data-mapper.js',
@@ -16,21 +16,22 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(caches.match(request).then(async cached => {
-    if (cached) return cached;
+  event.respondWith((async () => {
     try {
       const response = await fetch(request);
       if (response.ok) {
         const copy = response.clone();
-        void caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+        await caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {});
       }
       return response;
     } catch (error) {
+      const cached = await caches.match(request);
+      if (cached) return cached;
       if (request.mode === 'navigate') {
         const fallback = await caches.match('./index.html');
         if (fallback) return fallback;
       }
       throw error;
     }
-  }));
+  })());
 });
