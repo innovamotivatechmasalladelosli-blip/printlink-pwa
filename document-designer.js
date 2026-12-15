@@ -36,16 +36,16 @@ function renderInline(text, state) {
 }
 
 export function renderDesignerHtml(template) {
-  const lines = [{ segments: [], center: false }];
-  const state = { bold: false, big: false, center: false };
+  const lines = [{ segments: [], align: 'left' }];
+  const state = { bold: false, big: false, align: 'left' };
   const appendText = value => {
     const parts = value.split('\n');
     parts.forEach((part, index) => {
       if (part) lines.at(-1).segments.push(renderInline(part, state));
-      if (index < parts.length - 1) lines.push({ segments: [], center: state.center });
+      if (index < parts.length - 1) lines.push({ segments: [], align: state.align });
     });
   };
-  const tokens = String(template ?? '').split(/(\[\/?(?:B|BIG|CENTER)\]|\[QR:[\s\S]*?\]|\{\{\s*[^{}]+\s*\}\})/gi);
+  const tokens = String(template ?? '').split(/(\[\/?(?:B|BIG|CENTER)\]|\[ALIGN:(?:LEFT|CENTER|RIGHT)\]|\[FEED:\d{1,2}\]|\[CUT(?::PARTIAL)?\]|\[DRAWER\]|\[QR:[\s\S]*?\]|\{\{\s*[^{}]+\s*\}\})/gi);
 
   for (const token of tokens) {
     if (!token) continue;
@@ -54,13 +54,25 @@ export function renderDesignerHtml(template) {
     if (upper === '[/B]') { state.bold = false; continue; }
     if (upper === '[BIG]') { state.big = true; continue; }
     if (upper === '[/BIG]') { state.big = false; continue; }
-    if (upper === '[CENTER]') { state.center = true; lines.at(-1).center = true; continue; }
-    if (upper === '[/CENTER]') { state.center = false; continue; }
+    if (upper === '[CENTER]') { state.align = 'center'; lines.at(-1).align = 'center'; continue; }
+    if (upper === '[/CENTER]') { state.align = 'left'; continue; }
+    const alignment = token.match(/^\[ALIGN:(LEFT|CENTER|RIGHT)\]$/i);
+    if (alignment) { state.align = alignment[1].toLowerCase(); lines.at(-1).align = state.align; continue; }
 
     const qr = token.match(/^\[QR:([\s\S]*?)\]$/i);
     if (qr) {
       const content = qr[1];
       lines.at(-1).segments.push(`<span class="designer-atom designer-qr" data-designer-token="qr" data-qr-template="${escapeHtml(content)}" contenteditable="false" title="Código QR: ${escapeHtml(content)}">▦ QR · ${escapeHtml(previewTokens(content))}</span>`);
+      continue;
+    }
+
+    const command = token.match(/^\[(FEED:(\d{1,2})|CUT(?::PARTIAL)?|DRAWER)\]$/i);
+    if (command) {
+      const commandName = command[1].toUpperCase();
+      const label = commandName.startsWith('FEED:') ? `Avance · ${command[2]} líneas`
+        : commandName === 'CUT:PARTIAL' ? 'Corte parcial'
+          : commandName === 'CUT' ? 'Corte' : 'Pulso de cajón';
+      lines.at(-1).segments.push(`<span class="designer-atom designer-command" data-designer-token="command" data-command-token="${escapeHtml(token)}" contenteditable="false" title="Comando ESC/POS: ${escapeHtml(token)}">${escapeHtml(label)}</span>`);
       continue;
     }
 
@@ -79,7 +91,7 @@ export function renderDesignerHtml(template) {
     appendText(token);
   }
 
-  return lines.map(line => `<div class="designer-line" data-designer-line data-align="${line.center ? 'center' : 'left'}" style="text-align:${line.center ? 'center' : 'left'}">${line.segments.join('') || '<br>'}</div>`).join('');
+  return lines.map(line => `<div class="designer-line" data-designer-line data-align="${line.align}" style="text-align:${line.align}">${line.segments.join('') || '<br>'}</div>`).join('');
 }
 
 function isBlock(element) {
@@ -91,7 +103,8 @@ function serializeNode(node) {
   if (node.nodeType !== Node.ELEMENT_NODE) return '';
   const atomToken = node.matches('[data-designer-token="variable"]')
     ? node.dataset.templateToken || ''
-    : node.matches('[data-designer-token="qr"]') ? `[QR:${node.dataset.qrTemplate || ''}]` : null;
+    : node.matches('[data-designer-token="qr"]') ? `[QR:${node.dataset.qrTemplate || ''}]`
+      : node.matches('[data-designer-token="command"]') ? node.dataset.commandToken || '' : null;
   if (atomToken !== null) {
     const bold = node.classList.contains('designer-bold');
     const big = node.classList.contains('designer-big');
@@ -113,7 +126,14 @@ function serializeNode(node) {
 export function serializeDesignerCanvas(root) {
   const children = [...root.childNodes];
   if (!children.length) return '';
-  const blocks = children.map(serializeNode);
+  let currentAlign = 'left';
+  const blocks = children.map(child => {
+    const align = ['left', 'center', 'right'].includes(child.dataset?.align) ? child.dataset.align : 'left';
+    const body = serializeNode(child);
+    const prefix = align === 'center' || align === currentAlign ? '' : `[ALIGN:${align}]`;
+    currentAlign = align === 'center' ? 'left' : align;
+    return `${prefix}${body}`;
+  });
   return blocks.join('\n').replace(/^\n+|\n+$/g, '');
 }
 
@@ -197,6 +217,7 @@ export class DocumentDesigner {
     this.printerSelect.addEventListener('change', event => void this.selectPrinter(event.target.value));
     document.querySelector('#designerBluetoothBtn').addEventListener('click', () => void this.connectBluetooth());
     document.querySelector('#designerUsbBtn').addEventListener('click', () => void this.connectUsb());
+    document.querySelector('#designerSerialBtn').addEventListener('click', () => void this.connectSerial());
     document.querySelector('#designerRawBtBtn').addEventListener('click', () => this.useRawBt());
   }
 
@@ -284,7 +305,8 @@ export class DocumentDesigner {
     if (this.driver.connected) options.push(new Option(`${this.driver.name} · conectada`, 'current'));
     if (/Android/i.test(navigator.userAgent)) options.push(new Option('RawBT · Android', 'rawbt'));
     for (const device of devices) {
-      const label = `${device.type === 'bluetooth' ? 'Bluetooth' : 'USB'} · ${device.name}`;
+      const transport = { bluetooth: 'Bluetooth LE', usb: 'USB', serial: 'Serie' }[device.type] || device.type;
+      const label = `${transport} · ${device.name}`;
       options.push(new Option(label, `device:${device.id}`));
     }
     this.printerSelect.replaceChildren(...options);
@@ -326,6 +348,16 @@ export class DocumentDesigner {
       this.onLog(`USB conectado desde el editor: ${name}.`, 'ok');
       await this.refreshPrinters();
       this.onToast(`Impresora conectada: ${name}`);
+    } catch (error) { this.onToast(error.message); }
+  }
+
+  async connectSerial() {
+    try {
+      const name = await this.driver.connectSerial();
+      this.onPrinterChange('connected', name);
+      this.onLog(`Puerto serie conectado desde el editor: ${name} a ${this.driver.serialBaudRate} bps.`, 'ok');
+      await this.refreshPrinters();
+      this.onToast(`Impresora serie conectada: ${name}`);
     } catch (error) { this.onToast(error.message); }
   }
 

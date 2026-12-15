@@ -110,6 +110,7 @@ try {
   assert.equal(await page.evaluate("document.querySelector('.section.active').id"), 'tab-projects', 'abre directamente en Tus proyectos');
   assert.equal(await page.evaluate("document.querySelector('#projectsPageHead h2').textContent"), 'Tus proyectos');
   assert.equal(await page.evaluate("document.querySelector('#newProjectBtn').textContent.includes('Crear proyecto')"), true, 'el CTA de crear queda en la cabecera');
+  assert.equal(await page.evaluate("document.querySelectorAll('#tab-printer .device-card').length"), 4, 'muestra BLE, USB, Serie y RawBT como transportes disponibles');
   assert.equal(await page.evaluate("document.querySelector('.empty strong').textContent"), 'Todavía no tienes proyectos');
   assert.equal(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"), '#c7ee70', 'la interfaz aplica el tema oscuro mate con acento mineral');
 
@@ -216,8 +217,8 @@ try {
     const mode = document.querySelector('#mappingMode');
     mode.value = 'script';
     mode.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('#mappingSample').value = '{"order":{"items":[{"id":"T-1"}]}}';
-    document.querySelector('#mappingScript').value = "return { numero: helpers.get(event, 'order.items[0].id', 'missing') };";
+    document.querySelector('#mappingSample').value = '{"order":{"items":[{"id":"T-1","name":"Café","quantity":2,"line_total":21.5},{"id":"T-2","name":"Pan","quantity":1,"line_total":8.25}]}}';
+    document.querySelector('#mappingScript').value = "const items = helpers.get(event, 'order.items', []); return { numero: helpers.get(event, 'order.items[0].id', 'missing'), lineas: helpers.join(items, ', ', 'name'), unidades: helpers.sum(items, 'quantity'), total: helpers.sum(items, 'line_total'), moneda: helpers.currency(helpers.sum(items, 'line_total'), 'MXN', 'en-US'), redondeado: helpers.round(2.345, 2) };";
     document.querySelector('#testMappingBtn').click();
   })()`);
   await waitFor('mapeo JavaScript con ruta de arreglo', async () => await page.evaluate(`(() => {
@@ -225,6 +226,13 @@ try {
     catch { return false; }
   })()`));
   await waitFor('fin del diagnóstico JavaScript', async () => await page.evaluate("!document.querySelector('#testMappingBtn').disabled"));
+  const scriptedOutput = JSON.parse(await page.evaluate("document.querySelector('#mappingPreview').textContent"));
+  assert.equal(scriptedOutput.numero, 'T-1');
+  assert.equal(scriptedOutput.lineas, 'Café, Pan');
+  assert.equal(scriptedOutput.unidades, 3);
+  assert.equal(scriptedOutput.total, 29.75);
+  assert.match(scriptedOutput.moneda, /29\.75/);
+  assert.equal(scriptedOutput.redondeado, 2.35);
 
   await page.evaluate(`(() => {
     const mode = document.querySelector('#mappingMode');
@@ -259,6 +267,19 @@ try {
   assert.match(await page.evaluate('window.__designerTemplate'), /\{\{qr\}\}/, 'el editor inserta variables de plantilla');
   assert.match(await page.evaluate('window.__designerTemplate'), /\[QR:https:\/\/ejemplo\.test\/ticket\]/, 'el editor inserta un bloque de código QR');
   assert.match(await page.evaluate('window.__designerTemplate'), /─{5,}/, 'el editor inserta un separador');
+  await page.evaluate(`(() => {
+    const template = document.querySelector('#ticketTemplate');
+    template.value += '\\n[ALIGN:right]Total\\n[FEED:2][CUT:PARTIAL][DRAWER]';
+    template.dispatchEvent(new Event('input', { bubbles: true }));
+    window.__commandPreview = document.querySelector('#designerCanvas').innerText;
+    document.querySelector('#designerCanvas').dispatchEvent(new Event('input', { bubbles: true }));
+    window.__advancedTemplate = template.value;
+  })()`);
+  assert.match(await page.evaluate('window.__commandPreview'), /Avance · 2 líneas/);
+  assert.match(await page.evaluate('window.__commandPreview'), /Corte parcial/);
+  assert.match(await page.evaluate('window.__commandPreview'), /Pulso de cajón/);
+  assert.match(await page.evaluate('window.__advancedTemplate'), /\[ALIGN:right\]/i, 'conserva alineación derecha al editar');
+  assert.match(await page.evaluate('window.__advancedTemplate'), /\[CUT:PARTIAL\]/, 'conserva los comandos ESC/POS al editar');
   await page.evaluate("document.querySelector('#designerPrintBtn').click()");
   await waitFor('rechazo visible de impresión sin destino', async () => await page.evaluate("document.querySelector('#console').textContent.includes('No hay') || document.querySelector('#toast').textContent.includes('impresora')"));
   assert.equal(await page.evaluate("document.querySelector('#printedCount').textContent"), '0', 'sin dispositivo no cuenta envío ni afirma impresión');

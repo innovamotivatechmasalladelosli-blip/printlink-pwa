@@ -686,6 +686,10 @@ $('#usbBtn').addEventListener('click', async () => {
   try { const name = await driver.connectUsb(); toast(`Enlace USB abierto: ${name}`); log(`USB conectado: ${name}. Haz una prueba de impresión para validar el protocolo.`, 'ok'); }
   catch (error) { log(`Conexión USB fallida: ${error.message}`, 'error'); toast(error.message); }
 });
+$('#serialBtn').addEventListener('click', async () => {
+  try { const name = await driver.connectSerial(); toast(`Puerto serie abierto: ${name}`); log(`Serie conectada: ${name} a ${driver.serialBaudRate} bps. Haz una prueba para validar la velocidad y el protocolo.`, 'ok'); }
+  catch (error) { log(`Conexión serie fallida: ${error.message}`, 'error'); toast(error.message); }
+});
 $('#rawbtBtn').addEventListener('click', async () => {
   if (!/Android/i.test(navigator.userAgent)) { toast('RawBT requiere Android. Puedes usar BLE o USB compatible.'); return; }
   if (driver.connected) await driver.disconnect();
@@ -701,9 +705,16 @@ $('#disconnectBtn').addEventListener('click', async () => {
 });
 $('#saveBleProfileBtn').addEventListener('click', () => {
   try {
-    driver.setBleProfile($('#bleServiceUuid').value, $('#bleCharacteristicUuid').value);
-    $('#bleProfileStatus').textContent = 'Perfil guardado localmente. Vincula de nuevo para aplicarlo.';
+    driver.setBleProfile($('#bleServiceUuid').value, $('#bleCharacteristicUuid').value, $('#bleChunkSize').value);
+    $('#bleProfileStatus').textContent = `Perfil guardado: ${driver.bleChunkSize} bytes por paquete. Vincula de nuevo para aplicarlo.`;
     toast('Perfil BLE guardado en este dispositivo.');
+  } catch (error) { toast(error.message); }
+});
+$('#saveSerialProfileBtn').addEventListener('click', () => {
+  try {
+    driver.setSerialBaudRate($('#serialBaudRate').value);
+    $('#serialProfileStatus').textContent = `Perfil guardado: ${driver.serialBaudRate} bps · 8N1.`;
+    toast('Perfil serie guardado en este dispositivo.');
   } catch (error) { toast(error.message); }
 });
 
@@ -726,8 +737,10 @@ renderProjects();
 syncTriggerFields();
 $('#bleServiceUuid').value = driver.bleService;
 $('#bleCharacteristicUuid').value = driver.bleCharacteristic;
+$('#bleChunkSize').value = String(driver.bleChunkSize);
+$('#serialBaudRate').value = String(driver.serialBaudRate);
 updatePrinter('disconnected', '—');
-const features = [`Web Bluetooth: ${navigator.bluetooth ? 'disponible' : 'no disponible'}`, `WebUSB: ${navigator.usb ? 'disponible' : 'no disponible'}`, `RawBT: ${/Android/i.test(navigator.userAgent) ? 'Android detectado' : 'requiere Android'}`];
+const features = [`Web Bluetooth LE: ${navigator.bluetooth ? 'disponible' : 'no disponible'}`, `WebUSB: ${navigator.usb ? 'disponible' : 'no disponible'}`, `Web Serial: ${navigator.serial ? 'disponible' : 'no disponible'}`, `RawBT: ${/Android/i.test(navigator.userAgent) ? 'Android detectado' : 'requiere Android'}`];
 $('#capabilityText').textContent = features.join(' · ');
 log('PrintLink listo. La actividad del monitor se genera con conectores reales o JSON enviado manualmente.', 'ok');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

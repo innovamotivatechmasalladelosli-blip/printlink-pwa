@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111411">
-  <meta name="description" content="Conecta fuentes de eventos con impresoras térmicas ESC/POS desde el navegador.">
+  <meta name="description" content="Conecta fuentes de eventos con impresoras térmicas ESC/POS por Bluetooth, USB y Serie.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./document-designer.css">
@@ -127,7 +127,22 @@
   detalle: helpers.get(event, 'event.items_summary', ''),
   qr: helpers.get(event, 'event.qr', '')
 };</textarea>
-                      <span class="hint" id="mappingScriptHint">Devuelve un objeto. <code>helpers.get(obj, 'ruta.anidada', valorAlternativo)</code> lee rutas anidadas.</span>
+                      <span class="hint" id="mappingScriptHint">Devuelve un objeto. Las funciones auxiliares ayudan a leer y formatear datos; el resto es JavaScript estándar ejecutado en aislamiento.</span>
+                      <details class="script-reference"><summary>Guía rápida de código y ejemplos</summary>
+                        <p><code>event</code> es el JSON recibido. <code>helpers.get(obj, ruta, alternativo)</code>, <code>text</code>, <code>number</code>, <code>currency</code>, <code>date</code>, <code>sum</code>, <code>round</code> y <code>join</code> están disponibles.</p>
+                        <pre>const order = helpers.get(event, 'order', {});
+const items = helpers.get(order, 'items', []);
+const total = helpers.sum(items, 'line_total');
+return {
+  numero: order.id ?? event.id ?? '—',
+  detalle: items.map(item =&gt;
+    `${item.quantity} × ${item.name} · ${helpers.currency(item.price)}`
+  ).join('\n'),
+  total: helpers.currency(total),
+  unidades: helpers.sum(items, 'quantity')
+};</pre>
+                        <p class="hint">Para calcular cada línea desde cantidad × precio: usa <code>items.reduce((s, item) =&gt; s + helpers.number(item.quantity, 0) * helpers.number(item.price, 0), 0)</code>. Inserta las salidas en la plantilla con <code>{{total}}</code>.</p>
+                      </details>
                     </div>
                     <details class="mapping-diagnostics">
                       <summary>Diagnóstico de mapeo · payload de prueba</summary>
@@ -147,7 +162,7 @@
                     <div class="field"><label for="designerPrinterSelect">Impresora de destino</label><select id="designerPrinterSelect"><option value="">Selecciona una impresora…</option></select><p class="designer-printer-status" id="designerPrinterStatus">Conecta o elige una impresora autorizada.</p></div>
                     <div class="field"><label for="designerPaperWidth">Ancho del papel</label><select id="designerPaperWidth"><option value="58">58 mm · compacto</option><option value="80">80 mm · estándar</option></select></div>
                   </div>
-                  <div class="designer-connect-actions"><button class="btn small" type="button" id="designerBluetoothBtn">＋ Bluetooth</button><button class="btn small" type="button" id="designerUsbBtn">＋ USB</button><button class="btn small" type="button" id="designerRawBtBtn">Seleccionar RawBT</button></div>
+                  <div class="designer-connect-actions"><button class="btn small" type="button" id="designerBluetoothBtn">＋ Bluetooth LE</button><button class="btn small" type="button" id="designerUsbBtn">＋ USB</button><button class="btn small" type="button" id="designerSerialBtn">＋ Serie</button><button class="btn small" type="button" id="designerRawBtBtn">Seleccionar RawBT</button></div>
                   <div class="designer-toolbar" aria-label="Herramientas de diseño">
                     <button class="btn small" type="button" id="designerBoldBtn" aria-label="Negritas" title="Negritas"><strong>B</strong></button>
                     <button class="btn small" type="button" id="designerBigBtn" title="Texto grande">A↑</button>
@@ -170,7 +185,7 @@ Pedido #{{numero}}
 [CENTER]¡Gracias por tu compra![/CENTER]
 
 
-</textarea><span class="hint">Etiquetas disponibles: [B]negritas[/B], [BIG]texto grande[/BIG], [CENTER]centrado[/CENTER] y [QR:contenido].</span></details>
+</textarea><span class="hint">Etiquetas: [B]negritas[/B], [BIG]texto grande[/BIG], [CENTER]centrado[/CENTER], [ALIGN:right], [QR:contenido], [FEED:3], [CUT], [CUT:PARTIAL] y [DRAWER]. Verifica que el modelo soporte corte o apertura de cajón.</span></details>
                 </div>
                 <div class="field full"><div class="toolbar"><button class="btn primary" type="submit">Guardar proyecto</button><button class="btn" type="button" id="cancelEditBtn">Cancelar</button></div></div>
                 </section>
@@ -184,6 +199,7 @@ Pedido #{{numero}}
           <div class="printer-grid">
             <article class="card pane device-card"><div class="pane-head"><div><div><h3>Bluetooth LE</h3><p>Web Bluetooth · Chrome/Edge en contexto seguro.</p></div></div></div><p>Busca impresoras BLE compatibles. La mayoría de impresoras Bluetooth clásico SPP no funciona desde Web Bluetooth.</p><button class="btn primary full" id="bluetoothBtn" type="button">Vincular por Bluetooth</button></article>
             <article class="card pane device-card"><div class="pane-head"><div><div><h3>USB</h3><p>WebUSB · dispositivo con endpoint de salida accesible.</p></div></div></div><p>El navegador abre un selector de dispositivo. La compatibilidad depende del sistema y del controlador.</p><button class="btn full" id="usbBtn" type="button">Vincular por USB</button></article>
+            <article class="card pane device-card"><div class="pane-head"><div><div><h3>Serie / Bluetooth clásico</h3><p>Web Serial · Chrome o Edge en escritorio.</p></div></div></div><p>Usa puertos COM/serial, adaptadores USB-serial o Bluetooth SPP que el sistema operativo exponga como puerto.</p><button class="btn primary full" id="serialBtn" type="button">Vincular por Serie</button></article>
             <article class="card pane device-card"><div class="pane-head"><div><div><h3>RawBT</h3><p>Puente Android · requiere RawBT instalada.</p></div></div></div><p>PrintLink inicia el envío y RawBT muestra el resultado en Android.</p><button class="btn full" id="rawbtBtn" type="button">Seleccionar RawBT</button></article>
           </div>
           <div class="printer-lower-grid">
@@ -192,15 +208,21 @@ Pedido #{{numero}}
               <div class="form-grid ble-form">
                 <div class="field"><label for="bleServiceUuid">UUID del servicio</label><input id="bleServiceUuid" autocomplete="off" spellcheck="false" placeholder="0000ae30-0000-1000-8000-00805f9b34fb"></div>
                 <div class="field"><label for="bleCharacteristicUuid">UUID de escritura</label><input id="bleCharacteristicUuid" autocomplete="off" spellcheck="false" placeholder="0000ae01-0000-1000-8000-00805f9b34fb"></div>
-                <div class="field full"><div class="toolbar"><button class="btn" id="saveBleProfileBtn" type="button">Guardar perfil BLE</button><span class="hint" id="bleProfileStatus">Perfil predeterminado de PrintLink.</span></div></div>
+                <div class="field"><label for="bleChunkSize">Tamaño de paquete</label><select id="bleChunkSize"><option value="20">20 bytes · compatible</option><option value="64">64 bytes</option><option value="128">128 bytes</option><option value="182">182 bytes</option><option value="244">244 bytes · MTU alto</option></select></div>
+                <div class="field full"><div class="toolbar"><button class="btn" id="saveBleProfileBtn" type="button">Guardar perfil BLE</button><span class="hint" id="bleProfileStatus">Perfil predeterminado de PrintLink.</span></div><span class="hint">Empieza en 20 bytes. Aumenta el paquete solo si el fabricante confirma que el enlace BLE lo admite.</span></div>
               </div>
               <div class="disclaimer">Se solicita permiso para los servicios comunes y el UUID configurado. El protocolo varía por modelo; guarda el UUID antes de vincular.</div>
+            </article>
+            <article class="card pane">
+              <div class="pane-head"><div><div><h3>Perfil Serie</h3><p>Usa la velocidad indicada en la etiqueta o manual de la impresora.</p></div></div></div>
+              <div class="form-grid ble-form"><div class="field full"><label for="serialBaudRate">Velocidad del puerto</label><div class="toolbar"><select id="serialBaudRate"><option value="9600">9600 bps · común</option><option value="19200">19200 bps</option><option value="38400">38400 bps</option><option value="57600">57600 bps</option><option value="115200">115200 bps</option></select><button class="btn" id="saveSerialProfileBtn" type="button">Guardar perfil</button></div><span class="hint" id="serialProfileStatus">8 bits · sin paridad · 1 bit de parada.</span></div></div>
+              <div class="disclaimer">Web Serial escribe en modo 8N1. El puerto debe aceptar ESC/POS; Bluetooth clásico solo funciona cuando el sistema lo presenta como un puerto serie.</div>
             </article>
             <article class="card pane">
               <div class="pane-head"><div><div><h3>Estado y diagnóstico</h3><p>Comprueba las capacidades del navegador y prueba la impresora.</p></div></div><span class="badge" id="deviceTypeBadge">NAVEGADOR</span></div>
               <p id="capabilityText">Detectando capacidades del navegador…</p>
               <div class="toolbar"><button class="btn" id="disconnectBtn" type="button">Desconectar</button><button class="btn primary" id="printDeviceTestBtn" type="button">Enviar ticket de prueba</button></div>
-              <div class="disclaimer">Bluetooth y USB requieren HTTPS o localhost y navegador compatible. RawBT solo funciona en Android con la app instalada.</div>
+              <div class="disclaimer">Bluetooth, USB y Serie requieren HTTPS o localhost y navegador compatible. Web Serial se usa en escritorio; Bluetooth SPP solo funciona si el sistema lo presenta como puerto. Los comandos ESC/POS opcionales dependen del modelo. RawBT solo funciona en Android.</div>
             </article>
           </div>
         </section>

@@ -198,7 +198,28 @@ self.addEventListener('message', async event => {
     const helpers = Object.freeze({
       get: (object, path, fallback = '') => { const value = readPath(object, path); return value == null ? fallback : value; },
       text: value => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value),
-      number: value => { const number = Number(value); return Number.isFinite(number) ? number : null; }
+      number: (value, fallback = null) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
+      currency: (value, currency = 'MXN', locale = 'es-MX') => {
+        const amount = Number(value);
+        return Number.isFinite(amount) ? new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount) : '';
+      },
+      date: (value, locale = 'es-MX', options = {}) => {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? String(value ?? '') : new Intl.DateTimeFormat(locale, options).format(date);
+      },
+      sum: (items, path = '') => Array.isArray(items) ? items.reduce((total, item) => {
+        const value = path ? readPath(item, path) : item;
+        const number = Number(value);
+        return total + (Number.isFinite(number) ? number : 0);
+      }, 0) : 0,
+      round: (value, decimals = 2) => {
+        const number = Number(value);
+        const places = Math.max(0, Math.min(8, Math.trunc(Number(decimals) || 0)));
+        return Number.isFinite(number) ? Number(number.toFixed(places)) : null;
+      },
+      join: (items, separator = ', ', path = '') => Array.isArray(items)
+        ? items.map(item => path ? readPath(item, path) : item).filter(value => value != null && value !== '').map(value => typeof value === 'object' ? JSON.stringify(value) : String(value)).join(String(separator))
+        : ''
     });
     const result = await transform(payload, helpers);
     self.postMessage({ type: 'result', token, ok: true, result });

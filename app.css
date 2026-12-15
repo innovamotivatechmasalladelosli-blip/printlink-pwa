@@ -274,6 +274,10 @@ code { color: #d2e99c; }
 .mapping-security { border-left-color: rgba(127,209,194,.62); background: rgba(127,209,194,.045); color: #a0afa0; }
 .mapping-diagnostics { border-color: rgba(177,196,168,.16); background: rgba(12,16,12,.7); }
 .mapping-diagnostics summary { color: #ccd5c5; }
+.script-reference { padding: 9px 11px; border: 1px solid rgba(177,196,168,.14); border-radius: 7px; background: rgba(255,255,255,.025); }
+.script-reference summary { color: #d5dfcf; cursor: pointer; font-size: 11px; font-weight: 650; }
+.script-reference p { margin: 9px 0 0; color: #a6b1a0; font-size: 10px; line-height: 1.55; }
+.script-reference pre { overflow: auto; margin: 9px 0 0; padding: 10px; border: 1px solid #343e34; border-radius: 6px; background: #0e120f; color: #d5dfcf; font: 10px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; tab-size: 2; }
 .designer-shell { border-color: rgba(177,196,168,.17); background: #121712; }
 .designer-stage { border-color: rgba(177,196,168,.2); background: #0d120e; }
 .designer-paper { box-shadow: 0 5px 0 #77806f, 0 14px 26px rgba(0,0,0,.4); }
@@ -282,7 +286,7 @@ code { color: #d2e99c; }
 .designer-printer-status { color: var(--cyan); }
 .designer-advanced { border-top-color: rgba(177,196,168,.17); }
 .designer-advanced summary { color: #c2ceb9; }
-.printer-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; }
+.printer-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 11px; }
 .device-card > p, .printer-lower-grid p { color: #a6b1a0; font-size: 11px; line-height: 1.6; }
 .device-card { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .device-card .pane-head { margin-bottom: 0; }
@@ -316,7 +320,7 @@ code { color: #d2e99c; }
   .metrics-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .workbench-grid { grid-template-columns: 1fr; grid-template-areas: "manual" "events" "preview"; }
   .console { min-height: 210px; max-height: 42vh; }
-  .printer-grid { grid-template-columns: 1fr; }
+  .printer-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 600px) {
   .app { padding: 0 11px 18px; }
@@ -357,6 +361,7 @@ code { color: #d2e99c; }
   .manual-actions .hint { max-width: none; }
   .manual-actions .btn { width: 100%; }
   .printer-lower-grid { grid-template-columns: 1fr; }
+  .printer-grid { grid-template-columns: 1fr; }
   .ble-form { grid-template-columns: 1fr; }
   .pane-foot { align-items: flex-start; }
   .mapping-diagnostics { padding: 9px; }
