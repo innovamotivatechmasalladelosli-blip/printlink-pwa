@@ -226,7 +226,7 @@ try {
     document.querySelector('#manualEventBtn').click();
   })()`);
   await waitFor('evento procesado', async () => await page.evaluate("document.querySelector('#eventsCount').textContent === '1' && document.querySelector('#ticketPreview').textContent.includes('INV-82')"));
-  assert.match(await page.evaluate("document.querySelector('#console').textContent"), /no se imprimió porque no hay impresora conectada/);
+  assert.match(await page.evaluate("document.querySelector('#console').textContent"), /vincula una impresora a este proyecto o conecta una en el panel Impresora/);
   assert.equal(await page.evaluate("document.querySelector('#printedCount').textContent"), '0', 'sin hardware no afirma envíos ni impresión física');
   await page.navigate(`http://127.0.0.1:${sitePort}/tests/fixtures/ai-site.html`);
   await page.evaluate(`new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = ${JSON.stringify(`http://127.0.0.1:${httpPort}/printlink-sdk.js`)}; script.onload = resolve; script.onerror = reject; document.head.append(script); })`);
@@ -246,7 +246,7 @@ try {
   })`, false);
   assert.equal(bridgeResult.processed, true, 'PrintLink procesó el evento enviado por el SDK');
   assert.equal(bridgeResult.sent, false, 'sin hardware el acuse no afirma envío físico');
-  assert.match(bridgeResult.message, /conecta una impresora/);
+  assert.match(bridgeResult.message, /vincula una impresora|conecta una/);
   await page.evaluate("window.open('', 'printlink-web-bridge')?.close()");
   await page.navigate(`http://127.0.0.1:${httpPort}/`);
   await page.waitForSelector('.project-row');

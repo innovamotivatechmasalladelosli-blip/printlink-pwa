@@ -19,7 +19,7 @@ PrintLink conecta fuentes de eventos con impresoras térmicas ESC/POS. Los proye
 
 PrintLink es una app estática que se ejecuta en la ventana abierta. No incluye un backend que reciba webhooks, una cola remota, autenticación de APIs, almacenamiento compartido entre dispositivos ni escritura de órdenes. El SDK conecta un sitio abierto con un popup de PrintLink; no procesa en segundo plano y requiere autorizar el origen, conservar `window.opener` y conectar la impresora en esa misma ventana. REST/SSE/WebSocket deben ser accesibles desde el navegador y respetar CORS cuando aplique. Los conectores no siguen ejecutándose si se cierra la página o el sistema suspende el navegador.
 
-Para integrar un botón o evento web con Antigravity, Claude Code o ChatGPT/Codex (OpenAI), consulta [la guía de integración con sitios y asistentes de IA](docs/ai-site-integration.md). La IA modifica el código del sitio; PrintLink recibe los eventos localmente y no envía pedidos al proveedor de IA.
+Para integrar sitios y configurar proyectos desde Antigravity, Claude Code o Codex (OpenAI), consulta [la guía de integración con sitios y asistentes de IA](docs/ai-site-integration.md). El MCP se ejecuta localmente; GitHub Pages solo publica la interfaz estática y no aloja el servidor MCP.
 
 La app no puede confirmar que una impresora terminó de imprimir físicamente. Bluetooth/USB/Serie informan que el navegador aceptó los datos; RawBT inicia un traspaso y su propia app muestra el resultado. Los transportes requieren una impresora ESC/POS o un puente que entienda ese lenguaje. Web Bluetooth no cubre Bluetooth clásico SPP; en escritorio, Web Serial puede usar SPP solo cuando el sistema lo presenta como un puerto. El perfil BLE, los tamaños de paquete y el protocolo ESC/POS dependen del modelo.
 
@@ -99,3 +99,23 @@ Las pruebas cubren mapeo, persistencia y migración, autorización/handshake ant
 - `printer-driver.js`: comandos ESC/POS, perfiles BLE, WebUSB, Web Serial y RawBT.
 - `document-designer.js`, `document-designer.css`: diseñador y vista previa del papel.
 - `sw.js`: shell offline de la PWA.
+
+
+## MCP local para configurar proyectos con IA
+
+La sección **Integraciones** genera un código aleatorio temporal por proyecto (1, 4, 12 o 24 horas), conserva solo su hash y descarga un archivo JSON de trabajo. El único grant activo del proyecto se reemplaza al generar otro. El servidor MCP corre con Node.js en el equipo donde está abierto el cliente, por stdio; GitHub Pages **no** ejecuta procesos Node ni recibe webhooks.
+
+El servidor ofrece cinco herramientas para leer el proyecto seleccionado y actualizar su origen (REST/SSE/WebSocket/manual), mapeo JSON, plantilla/ancho de papel y hasta 20 perfiles de impresora. No concede permisos de hardware ni puede emparejar impresoras desde el navegador. El MCP actualiza el mismo JSON local; cuando termine, selecciona de nuevo ese archivo en **Integraciones** para importar los cambios y revisa el proyecto antes de conectarlo. Reexporta y reemplaza el archivo local para revocar el código antes de su vencimiento; el archivo anterior queda autorizado hasta que lo reemplaces o venza el grant.
+
+En **Integraciones**, genera el código, guarda la descarga local y copia el bloque del cliente. Reemplaza las rutas de ejemplo por la ruta absoluta de `mcp-server.js` y del JSON descargado. Configura el servidor `stdio` en Antigravity, `.mcp.json` de Claude Code o `~/.codex/config.toml` de Codex. Necesitas Node.js. No subas el JSON ni la configuración con `PRINTLINK_ACCESS_CODE` al repositorio, a un prompt compartido o a un servicio público; los archivos `printlink-*.json` quedan ignorados por Git.
+
+El servidor verifica el hash y la caducidad en cada llamada, fija el ID del único proyecto, rechaza credenciales y parámetros sensibles en URLs nuevas, redacta secretos URL, hashes y device IDs de sus respuestas y escribe cambios de forma atómica. Los secretos URL locales se quitan de la exportación y se restauran al importar cambios del mismo origen. El código de acceso se muestra al generarlo y queda en la configuración local del cliente MCP.
+
+El cliente de IA ve los datos que devuelven las herramientas MCP; si el modelo elegido funciona en la nube, su proveedor puede recibir esos resultados. MCP redacta credenciales URL, pero nombres, plantillas, mapeos y partes no sensibles de la URL pueden aparecer en la conversación del asistente. No incluyas información sensible en el mapeo, la plantilla ni parámetros que no deban compartirse.
+
+```bash
+node --version
+node mcp-server.js
+```
+
+El segundo comando por sí solo termina con un error descriptivo si faltan las tres variables `PRINTLINK_PROJECT_FILE`, `PRINTLINK_PROJECT_ID` y `PRINTLINK_ACCESS_CODE`; normalmente el cliente MCP las proporciona desde su configuración. La suite `npm test` cubre el protocolo, el alcance de proyecto, caducidad, redacción, validación y persistencia. Las pruebas no validan compatibilidad de una impresora física.

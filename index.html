@@ -35,6 +35,7 @@
           <button class="active" data-tab="projects">Tus proyectos</button>
           <button data-tab="monitor">Monitor</button>
           <button data-tab="printer">Impresora</button>
+          <button data-tab="integrations">Integraciones</button>
         </nav>
         <div class="side-note"><strong>Uso local</strong>Los datos se guardan en este dispositivo. Las fuentes se consultan desde este navegador.</div>
       </aside>
@@ -76,6 +77,33 @@
             <article class="card pane preview-pane">
               <div class="pane-head"><div><div><h3>Vista del ticket</h3><p id="previewDescription">Marcadores de plantilla; todavía no se ha procesado un evento.</p></div></div></div>
               <div class="preview" id="ticketPreview">Guarda un proyecto para ver su estructura de impresión.</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="section" id="tab-integrations">
+          <div class="section-head">
+            <div><span class="page-kicker">PRINTLINK <span aria-hidden="true">/</span> ASISTENTES</span><h2>Integraciones</h2><p>Conecta Antigravity, Claude Code o Codex a un único proyecto con un código local temporal.</p></div>
+          </div>
+          <div class="project-layout">
+            <article class="card pane">
+              <div class="pane-head"><div><div><h3>Acceso limitado a un proyecto</h3><p>El asistente puede leer y editar solo el proyecto seleccionado usando el servidor MCP local.</p></div></div></div>
+              <div class="form-grid">
+                <div class="field full"><label for="integrationProjectSelect">Proyecto</label><select id="integrationProjectSelect"><option value="">Selecciona un proyecto…</option></select></div>
+                <div class="field"><label for="assistantCodeLifetime">Vigencia del código</label><select id="assistantCodeLifetime"><option value="1">1 hora</option><option value="4" selected>4 horas</option><option value="12">12 horas</option><option value="24">24 horas</option></select></div>
+                <div class="field"><label>&nbsp;</label><button class="btn primary" id="generateAssistantCodeBtn" type="button">Generar código temporal</button></div>
+                <div class="field full" id="assistantCodeField" hidden><label for="assistantAccessCode">Código de acceso · se muestra una sola vez</label><textarea id="assistantAccessCode" rows="2" readonly spellcheck="false"></textarea><div class="toolbar"><button class="btn small" id="copyAssistantCodeBtn" type="button">Copiar código</button><span class="hint" id="assistantCodeStatus"></span></div></div>
+                <div class="field full"><div class="toolbar"><button class="btn" id="exportAssistantBundleBtn" type="button">Exportar proyecto para MCP</button><label class="btn" for="assistantBundleFile">Importar cambios del asistente</label><input id="assistantBundleFile" type="file" accept="application/json,.json" hidden></div><span class="hint" id="assistantBundleStatus">El archivo se guarda localmente. Las respuestas de MCP pueden aparecer en la conversación y llegar al proveedor si el modelo del asistente es remoto.</span></div>
+              </div>
+              <div class="disclaimer">El código solo autoriza el proyecto incluido en el archivo local, y caduca. El servidor lee únicamente la configuración necesaria y redacta credenciales de URLs. Para revocarlo de inmediato, reexporta el proyecto y reemplaza el archivo local usado por MCP. GitHub Pages no aloja el servidor; debe correr en tu equipo.</div>
+              <div class="assistant-grants" id="assistantGrantList" aria-live="polite"></div>
+            </article>
+            <article class="card pane">
+              <div class="pane-head"><div><div><h3>Configura tu asistente</h3><p>Agrega el servidor local MCP al asistente que usarás con este proyecto.</p></div></div></div>
+              <details class="assistant-provider" open><summary>Antigravity</summary><p>Agrega este bloque a <code>mcp_config.json</code> y reemplaza las rutas y el código temporal.</p><textarea id="antigravityConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="antigravityConfig" type="button">Copiar configuración</button></details>
+              <details class="assistant-provider"><summary>Claude Code</summary><p>Guárdalo en <code>.mcp.json</code> del proyecto de trabajo. Acepta el servidor local en Claude Code.</p><textarea id="claudeConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="claudeConfig" type="button">Copiar configuración</button></details>
+              <details class="assistant-provider"><summary>Codex / OpenAI</summary><p>Añade el bloque TOML a <code>~/.codex/config.toml</code> o al archivo de proyecto confiable.</p><textarea id="codexConfig" rows="9" readonly spellcheck="false"></textarea><button class="btn small copy-assistant-config" data-config="codexConfig" type="button">Copiar configuración</button></details>
+              <p class="hint">Los cambios del asistente se guardan en el archivo MCP local. Importa ese archivo en PrintLink para aplicarlos al navegador. Las respuestas MCP se comparten con el modelo elegido; si es remoto, el proveedor puede recibir los datos del proyecto. No se incluyen secretos URL en esas respuestas.</p>
             </article>
           </div>
         </section>
@@ -159,7 +187,7 @@ return {
                   <div class="setup-step-head"><span class="step-number">03</span><div><h4 id="ticketStepTitle">Diseña tu ticket</h4><p>Personaliza el contenido y el papel; los campos se rellenan con cada evento.</p></div></div>
                 <div class="field full"><label>Diseño del ticket</label><div class="designer-shell">
                   <div class="designer-settings">
-                    <div class="field"><label for="designerPrinterSelect">Impresora de destino</label><select id="designerPrinterSelect"><option value="">Selecciona una impresora…</option></select><p class="designer-printer-status" id="designerPrinterStatus">Conecta o elige una impresora autorizada.</p></div>
+                    <div class="field"><label for="designerPrinterSelect">Impresora de vista previa de esta sesión</label><select id="designerPrinterSelect"><option value="">Selecciona una impresora…</option></select><p class="designer-printer-status" id="designerPrinterStatus">La prueba usa las impresoras vinculadas al proyecto si ya las configuraste.</p></div>
                     <div class="field"><label for="designerPaperWidth">Ancho del papel</label><select id="designerPaperWidth"><option value="58">58 mm · compacto</option><option value="80">80 mm · estándar</option></select></div>
                   </div>
                   <div class="designer-connect-actions"><button class="btn small" type="button" id="designerBluetoothBtn">＋ Bluetooth LE</button><button class="btn small" type="button" id="designerUsbBtn">＋ USB</button><button class="btn small" type="button" id="designerSerialBtn">＋ Serie</button><button class="btn small" type="button" id="designerRawBtBtn">Seleccionar RawBT</button></div>
@@ -172,7 +200,7 @@ return {
                     <div class="designer-qr-tools"><input id="designerQrValue" aria-label="Contenido del QR" value="{{qr}}" placeholder="{{qr}}"><button class="btn small" type="button" id="designerQrBtn">＋ Código QR</button></div>
                   </div>
                   <div class="designer-stage"><div id="designerCanvas" class="designer-paper" data-paper-width="58" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Lienzo editable del ticket"></div></div>
-                  <div class="designer-actions"><p class="designer-hint">Edita el papel. Los marcadores se reemplazan con el evento procesado.</p><button class="btn small" type="button" id="designerPrintBtn">Enviar prueba al dispositivo</button></div>
+                  <div class="designer-actions"><p class="designer-hint">Edita el papel. Los marcadores se reemplazan con el evento procesado.</p><button class="btn small" type="button" id="designerPrintBtn">Probar ticket</button></div>
                 </div>
                   <details class="designer-advanced"><summary>Plantilla ESC/POS avanzada</summary><textarea id="ticketTemplate" spellcheck="false">[CENTER][BIG]{{titulo}}[/BIG][/CENTER]
 Pedido #{{numero}}
@@ -188,6 +216,19 @@ Pedido #{{numero}}
 </textarea><span class="hint">Etiquetas: [B]negritas[/B], [BIG]texto grande[/BIG], [CENTER]centrado[/CENTER], [ALIGN:right], [QR:contenido], [FEED:3], [CUT], [CUT:PARTIAL] y [DRAWER]. Verifica que el modelo soporte corte o apertura de cajón.</span></details>
                 </div>
                 <div class="field full"><div class="toolbar"><button class="btn primary" type="submit">Guardar proyecto</button><button class="btn" type="button" id="cancelEditBtn">Cancelar</button></div></div>
+                </section>
+                <section class="setup-step full" aria-labelledby="printerProjectTitle">
+                  <div class="setup-step-head"><span class="step-number">04</span><div><h4 id="printerProjectTitle">Vincula varias impresoras</h4><p>Asocia destinos a este proyecto; sus eventos se enviarán a todas las impresoras activadas.</p></div></div>
+                  <div class="field full"><label for="projectPaperWidth">Ancho de papel predeterminado</label><select id="projectPaperWidth"><option value="58">58 mm · compacto</option><option value="80">80 mm · estándar</option></select></div>
+                  <details class="project-printer-profiles full"><summary>Perfil Bluetooth LE / Serie de este proyecto</summary><div class="form-grid">
+                    <div class="field"><label for="projectBleService">UUID del servicio BLE</label><input id="projectBleService" autocomplete="off" spellcheck="false" placeholder="0000ae30-0000-1000-8000-00805f9b34fb"></div>
+                    <div class="field"><label for="projectBleCharacteristic">UUID de escritura BLE</label><input id="projectBleCharacteristic" autocomplete="off" spellcheck="false" placeholder="0000ae01-0000-1000-8000-00805f9b34fb"></div>
+                    <div class="field"><label for="projectBleChunkSize">Paquete BLE</label><select id="projectBleChunkSize"><option value="20">20 bytes</option><option value="64">64 bytes</option><option value="128">128 bytes</option><option value="182">182 bytes</option><option value="244">244 bytes</option></select></div>
+                    <div class="field"><label for="projectSerialBaudRate">Velocidad Serie</label><select id="projectSerialBaudRate"><option value="9600">9600 bps</option><option value="19200">19200 bps</option><option value="38400">38400 bps</option><option value="57600">57600 bps</option><option value="115200">115200 bps</option></select></div>
+                  </div><p class="hint">El perfil se copia a las impresoras que vincules después. Cada conexión conserva su propio perfil.</p></details>
+                  <div class="toolbar project-printer-add"><button class="btn small" type="button" data-add-project-printer="bluetooth">＋ Bluetooth LE</button><button class="btn small" type="button" data-add-project-printer="usb">＋ USB</button><button class="btn small" type="button" data-add-project-printer="serial">＋ Serie</button></div>
+                  <div class="project-printer-list" id="projectPrinterList" aria-live="polite"></div>
+                  <p class="hint">La autorización del dispositivo se concede en el selector del navegador. La impresora guardada solo está disponible en este navegador y equipo; no se incluye al compartir el proyecto.</p>
                 </section>
               </form>
             </article>

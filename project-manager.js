@@ -5,6 +5,31 @@ const STORAGE_KEY = 'printlink.projects.v1';
 const ALLOWED_TRIGGERS = new Set(['rest', 'sse', 'websocket', 'manual']);
 const SENSITIVE_QUERY = /(token|secret|password|authorization|api[_-]?key|access[_-]?key|^key$|^auth$)/i;
 
+function sanitizedSourceUrl(value) {
+  try {
+    const url = new URL(value);
+    url.username = '';
+    url.password = '';
+    for (const key of [...url.searchParams.keys()]) if (SENSITIVE_QUERY.test(key)) url.searchParams.delete(key);
+    url.hash = '';
+    return url.toString();
+  } catch { return String(value || ''); }
+}
+
+function restoreLocalUrlSecrets(candidate, original) {
+  try {
+    const next = new URL(candidate);
+    const saved = new URL(original);
+    if (next.origin !== saved.origin) return candidate;
+    if (!next.username && saved.username) next.username = saved.username;
+    if (!next.password && saved.password) next.password = saved.password;
+    for (const [key, value] of saved.searchParams) {
+      if (SENSITIVE_QUERY.test(key) && !next.searchParams.has(key)) next.searchParams.append(key, value);
+    }
+    return next.toString();
+  } catch { return candidate; }
+}
+
 function makeId() {
   return globalThis.crypto?.randomUUID?.() ?? `p-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -12,6 +37,47 @@ function makeId() {
 function normalizeTimestamp(value, fallback) {
   if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return fallback;
   return new Date(value).toISOString();
+}
+
+function normalizePrinters(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 20).map((item, index) => {
+    const printer = item && typeof item === 'object' ? item : {};
+    const type = ['bluetooth', 'usb', 'serial'].includes(printer.type) ? printer.type : 'bluetooth';
+    const profile = printer.profile && typeof printer.profile === 'object' ? printer.profile : {};
+    const chunkSize = [20, 64, 128, 182, 244].includes(Number(profile.chunkSize)) ? Number(profile.chunkSize) : 20;
+    const baudRate = [9600, 19200, 38400, 57600, 115200].includes(Number(profile.baudRate)) ? Number(profile.baudRate) : 9600;
+    const uuid = value => /^(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(String(value || '')) ? String(value).toLowerCase() : '';
+    return {
+      id: String(printer.id || `printer-${index + 1}`).slice(0, 120),
+      type,
+      name: String(printer.name || `Impresora ${index + 1}`).trim().slice(0, 80) || `Impresora ${index + 1}`,
+      deviceId: String(printer.deviceId || '').slice(0, 240),
+      enabled: printer.enabled !== false,
+      profile: {
+        service: uuid(profile.service),
+        characteristic: uuid(profile.characteristic),
+        chunkSize,
+        baudRate
+      }
+    };
+  });
+}
+
+function normalizeAssistantGrants(input) {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 10).flatMap(grant => {
+    if (!grant || typeof grant !== 'object') return [];
+    const tokenHash = String(grant.tokenHash || '').toLowerCase();
+    const expiresAt = Number(grant.expiresAt);
+    if (!/^[a-f0-9]{64}$/.test(tokenHash) || !Number.isFinite(expiresAt)) return [];
+    return [{
+      id: String(grant.id || '').slice(0, 120),
+      tokenHash,
+      createdAt: normalizeTimestamp(grant.createdAt, new Date().toISOString()),
+      expiresAt
+    }];
+  });
 }
 
 function normalizeProject(input) {
@@ -23,6 +89,7 @@ function normalizeProject(input) {
   const eventName = String(source.eventName ?? '').trim();
   const intervalMs = Math.min(3_600_000, Math.max(5_000, Number(source.intervalMs) || 15_000));
   const allowedOrigins = normalizeAllowedOrigins(input.integration?.allowedOrigins);
+  const assistantGrants = normalizeAssistantGrants(input.integration?.assistantGrants);
   if (!name) throw new Error('El proyecto necesita un nombre.');
   if (type !== 'manual' && !url) throw new Error('Agrega la URL de la fuente.');
   if (type === 'sse' && eventName && !/^[A-Za-z0-9_.-]{1,80}$/.test(eventName)) throw new Error('El nombre del evento SSE solo puede incluir letras, números, punto, guion y guion bajo.');
@@ -39,7 +106,9 @@ function normalizeProject(input) {
     })(),
     name,
     source: { type, url, eventName: type === 'sse' ? eventName : '', intervalMs, emitInitial: type === 'rest' && Boolean(source.emitInitial) },
-    integration: { allowedOrigins },
+    integration: { allowedOrigins, assistantGrants },
+    printers: normalizePrinters(input.printers),
+    paperWidth: input.paperWidth === 80 ? 80 : 58,
     template: String(input.template ?? '{{titulo}}\n{{numero}}\n{{fecha}}').slice(0, 6000),
     mapping: normalizeMapping(input.mapping),
     createdAt: normalizeTimestamp(input.createdAt, new Date().toISOString()),
@@ -145,6 +214,29 @@ export class ProjectManager {
     const encoded = encodeBase64Url(JSON.stringify({ version: 1, project: { name: project.name, source: project.source, template: project.template, mapping: project.mapping } }));
     if (encoded.length > 30_000) throw new Error('El proyecto supera el tamaño permitido para compartirlo. Reduce el código o la configuración.');
     return `${location.origin}${location.pathname}?import=${encoded}`;
+  }
+
+  makeProjectBundle(id) {
+    const project = this.get(id);
+    if (!project) throw new Error('No se encontró ese proyecto.');
+    const copy = JSON.parse(JSON.stringify(project));
+    if (copy.source?.url) copy.source.url = sanitizedSourceUrl(copy.source.url);
+    return { version: 1, project: copy };
+  }
+
+  importProjectBundle(bundle, expectedId) {
+    if (!bundle || bundle.version !== 1 || !bundle.project || typeof bundle.project !== 'object') {
+      throw new Error('El archivo de proyecto no tiene un formato compatible.');
+    }
+    if (String(bundle.project.id || '') !== String(expectedId || '')) {
+      throw new Error('El archivo no corresponde al proyecto seleccionado.');
+    }
+    const candidate = JSON.parse(JSON.stringify(bundle.project));
+    const current = this.get(expectedId);
+    if (current?.source?.url && candidate.source?.url) {
+      candidate.source.url = restoreLocalUrlSecrets(candidate.source.url, current.source.url);
+    }
+    return this.upsert(candidate);
   }
 
   async importFromLocation() {

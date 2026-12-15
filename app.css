@@ -406,3 +406,24 @@ code { color: #d2e99c; }
   .integration-artifact-field textarea { min-height: 200px; font-size: 10px; }
   #integrationPrompt { min-height: 185px; }
 }
+
+
+/* Integraciones MCP y perfiles de impresora por proyecto */
+.assistant-provider { margin-top: 9px; padding: 10px; border: 1px solid rgba(177,196,168,.16); border-radius: 8px; background: rgba(12,16,12,.55); }
+.assistant-provider summary { color: #dce7d3; cursor: pointer; font-size: 12px; font-weight: 680; }
+.assistant-provider p { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.assistant-provider textarea { display: block; width: 100%; min-height: 150px; margin-bottom: 7px; padding: 9px; border: 1px solid #404c3e; border-radius: 7px; background: #101610; color: #d8e2d1; font: 10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; resize: vertical; }
+.assistant-grants { display: grid; gap: 7px; margin-top: 12px; }
+.assistant-grant-row, .project-printer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid rgba(177,196,168,.15); border-radius: 7px; background: rgba(255,255,255,.025); }
+.assistant-grant-row strong, .project-printer-row strong { display: block; color: #e4ecde; font-size: 11px; }
+.assistant-grant-row small, .project-printer-row small { display: block; margin-top: 3px; color: #94a18d; font-size: 9px; line-height: 1.4; }
+.project-printer-list { display: grid; gap: 7px; margin-top: 10px; }
+.project-printer-row .printer-row-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+.project-printer-add { margin-top: 10px; }
+#assistantCodeStatus { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .assistant-provider textarea { min-height: 175px; font-size: 9px; }
+  .project-printer-row, .assistant-grant-row { align-items: flex-start; }
+  .project-printer-row .printer-row-actions { flex-direction: column; }
+  .project-printer-add .btn { flex: 1 1 110px; }
+}

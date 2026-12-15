@@ -95,3 +95,27 @@ El SDK es código web normal. No requiere una integración de cuenta, clave API 
 ## Desarrollo local
 
 Para desarrollo, autoriza un origen exacto de localhost, por ejemplo `http://localhost:8000`, y sirve PrintLink desde `localhost` o HTTPS. Los sitios HTTP normales no se autorizan. Prueba primero el evento en una impresora disponible; las pruebas de software no verifican el resultado físico de un modelo concreto.
+
+
+## Configurar un proyecto desde Antigravity, Claude Code o Codex (OpenAI)
+
+Además del SDK para el sitio, PrintLink incorpora un servidor MCP local para que el asistente pueda completar la configuración de un proyecto. No es un servicio alojado: GitHub Pages publica la app estática, y Node.js ejecuta `mcp-server.js` en el mismo equipo donde corre el cliente MCP. Consulta las guías oficiales de [Antigravity](https://antigravity.google/docs/mcp/), [Claude Code](https://code.claude.com/docs/en/mcp) y [Codex](https://developers.openai.com/codex/mcp) para las rutas y controles de cada cliente.
+
+1. En **Integraciones**, selecciona el proyecto y pulsa **Generar código temporal**. El código aleatorio dura 1, 4, 12 o 24 horas y se muestra al generarlo; en el archivo se guarda su hash. Crear otro reemplaza el único grant activo del proyecto.
+2. Conserva el JSON descargado localmente. En el cliente elegido, copia su bloque de configuración, reemplaza `/ABSOLUTE/PATH/TO/...` con rutas absolutas reales y deja `PRINTLINK_ACCESS_CODE` igual al código generado. Antigravity usa su configuración MCP `mcp_config.json`; Claude Code acepta un `.mcp.json` con `mcpServers`; Codex usa TOML en `~/.codex/config.toml` (o la configuración de proyecto confiable). Se requiere Node.js y un cliente que soporte un servidor local `stdio`.
+3. Pide al asistente que configure el origen real, las rutas JSON, el contenido del ticket y los perfiles de impresión necesarios. MCP fija el ID al proyecto seleccionado y no ofrece una herramienta para cambiar a otro proyecto. El asistente no puede autorizar dispositivos ni emparejar una impresora: eso se hace manualmente en el navegador, dentro de **Proyectos → Editar → Vincula varias impresoras**.
+4. Al terminar, vuelve a seleccionar en **Integraciones** el mismo JSON local que exportaste; el servidor MCP ya escribió los cambios en ese archivo. La importación reemplaza configuración del proyecto seleccionado y conserva las credenciales URL que PrintLink ya tenía guardadas si el origen sigue en el mismo dominio. Revisa el origen, los mapeos y perfiles antes de conectar.
+
+### Lo que el asistente puede editar
+
+El servidor ofrece lectura del proyecto y herramientas para cambiar el conector REST, SSE, WebSocket o manual; el mapeo visual o script transformador; la plantilla y ancho de papel; y agregar, actualizar o quitar perfiles para un máximo de 20 impresoras por proyecto. No cambia el código del sitio por sí solo: para eso el asistente debe tener acceso al repositorio del sitio en su espacio de trabajo; el SDK de PrintLink es la ruta de eventos.
+
+Cada evento del proyecto se mapea una vez y PrintLink intenta enviarlo a todas las impresoras activadas y conectadas de ese proyecto. Los permisos de Bluetooth/USB/Serie son propios del navegador y equipo. El transporte puede aceptar los datos sin que PrintLink confirme que salió papel; el hardware real aún requiere prueba con el usuario.
+
+### Código y privacidad
+
+El código dura como máximo 24 horas y se valida contra un hash guardado en el JSON del proyecto. Para revocarlo antes, genera un código nuevo o quita el grant, vuelve a exportar y reemplaza el archivo MCP que consume el servidor. El archivo anterior seguirá autorizado hasta que sea reemplazado o venza. Mantén la descarga y la configuración local fuera de Git: la configuración del cliente contiene `PRINTLINK_ACCESS_CODE`.
+
+El servidor devuelve al modelo del asistente los resultados de las herramientas MCP. Si el cliente usa un modelo en la nube, su proveedor puede recibir esos resultados. Se redactan credenciales y parámetros URL sensibles, IDs de dispositivos y hashes; los nombres, mapeos, plantilla y otras partes no sensibles de la URL sí pueden estar en la conversación. No pongas claves, datos personales u otra información que no deba ver el proveedor en el ticket, el script o campos no sensibles.
+
+PrintLink no aloja el MCP en GitHub Pages, no recibe ni ejecuta webhooks remotos, no almacena una impresora emparejada dentro del asistente y no imprime desde el MCP. La configuración MCP es una vía local para editar los datos del proyecto; la app del navegador sigue operando los conectores y la impresión.

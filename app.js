@@ -13,6 +13,11 @@ let editingId = null;
 let integrationProjectId = null;
 let rawBtActive = false;
 let designer = null;
+let editingPrinters = [];
+let generatedAssistantCode = null;
+let generatedAssistantProjectId = null;
+const draftPrinterDrivers = new Map();
+const projectPrinterDrivers = new Map();
 let eventsProcessed = 0;
 let ticketsSent = 0;
 const connectorStates = new Map();
@@ -66,10 +71,10 @@ function projectConnectorStatus(project) {
     : { key: 'ready', label: 'Listo para conectar' };
 }
 
-function enqueuePrint(operation) {
-  const destination = { mode: driver.mode, device: driver.device, characteristic: driver.characteristic };
+function enqueuePrint(operation, targetDriver = driver) {
+  const destination = { mode: targetDriver.mode, device: targetDriver.device, characteristic: targetDriver.characteristic };
   const task = printQueue.then(() => {
-    if (driver.mode !== destination.mode || driver.device !== destination.device || driver.characteristic !== destination.characteristic) {
+    if (targetDriver.mode !== destination.mode || targetDriver.device !== destination.device || targetDriver.characteristic !== destination.characteristic) {
       throw new Error('La impresora cambió mientras el trabajo esperaba. Vuelve a enviarlo al destino correcto.');
     }
     return operation();
@@ -160,6 +165,17 @@ function syncMonitorProjectOptions(projects = projectManager.list()) {
   select.value = projects.some(project => project.id === previous) ? previous : projects[0]?.id || '';
 }
 
+function syncIntegrationProjectOptions(projects = projectManager.list()) {
+  const select = $('#integrationProjectSelect');
+  if (!select) return;
+  const previous = select.value;
+  const options = [new Option('Selecciona un proyecto…', '')];
+  for (const project of projects) options.push(new Option(project.name, project.id));
+  select.replaceChildren(...options);
+  select.value = projects.some(project => project.id === previous) ? previous : projects[0]?.id || '';
+  renderAssistantIntegrations();
+}
+
 function renderProjects() {
   const projects = projectManager.list();
   const list = $('#projectList');
@@ -167,6 +183,7 @@ function renderProjects() {
   $('#projectCount').textContent = String(projects.length);
   $('#projectsBadge').textContent = `${projects.length} ${projects.length === 1 ? 'proyecto' : 'proyectos'}`;
   syncMonitorProjectOptions(projects);
+  syncIntegrationProjectOptions(projects);
   if (!projects.length) {
     const empty = document.createElement('div');
     empty.className = 'empty';
@@ -300,13 +317,22 @@ designer = new DocumentDesigner({
 
 function resetForm() {
   editingId = null;
+  editingPrinters = [];
   $('#projectForm').reset();
   $('#pollInterval').value = '15';
+  $('#projectPaperWidth').value = '58';
+  $('#designerPaperWidth').value = '58';
+  designer.canvas.dataset.paperWidth = '58';
+  $('#projectBleService').value = driver.bleService;
+  $('#projectBleCharacteristic').value = driver.bleCharacteristic;
+  $('#projectBleChunkSize').value = String(driver.bleChunkSize);
+  $('#projectSerialBaudRate').value = String(driver.serialBaudRate);
   $('#processInitialRead').checked = false;
   $('#editorTitle').textContent = 'Nuevo proyecto';
   syncTriggerFields();
   setMappingEditor({ mode: 'visual', fields: STARTER_MAPPING, script: DEFAULT_SCRIPT });
   designer.setTemplate($('#ticketTemplate').value);
+  renderProjectPrinterList();
 }
 
 function openProjectEditor(project = null) {
@@ -324,11 +350,47 @@ function openProjectEditor(project = null) {
 }
 
 function closeProjectEditor() {
+  discardDraftPrinterDrivers();
   resetForm();
   $('#editorCard').hidden = true;
   $('#projectHome').hidden = false;
   $('#projectsPageHead').hidden = false;
   $('.app').classList.remove('project-editor-open');
+}
+
+function discardDraftPrinterDrivers() {
+  for (const target of draftPrinterDrivers.values()) void target.disconnect().catch(() => {});
+  draftPrinterDrivers.clear();
+}
+
+async function disconnectProjectPrinterDrivers(projectId) {
+  for (const [key, target] of [...projectPrinterDrivers]) {
+    if (!key.startsWith(`${projectId}:`)) continue;
+    try { await target.disconnect(); } catch { /* Se elimina el destino aunque el enlace ya no responda. */ }
+    projectPrinterDrivers.delete(key);
+  }
+}
+
+function commitProjectPrinterDrivers(project) {
+  const keep = new Set(project.printers.map(printer => printer.id));
+  for (const [key, target] of [...projectPrinterDrivers]) {
+    if (!key.startsWith(`${project.id}:`)) continue;
+    const printerId = key.slice(project.id.length + 1);
+    if (!keep.has(printerId)) {
+      void target.disconnect().catch(() => {});
+      projectPrinterDrivers.delete(key);
+    }
+  }
+  for (const printer of project.printers) {
+    const pending = draftPrinterDrivers.get(printer.id);
+    if (!pending) continue;
+    const key = `${project.id}:${printer.id}`;
+    const previous = projectPrinterDrivers.get(key);
+    if (previous && previous !== pending) void previous.disconnect().catch(() => {});
+    projectPrinterDrivers.set(key, pending);
+    draftPrinterDrivers.delete(printer.id);
+  }
+  discardDraftPrinterDrivers();
 }
 
 function syncTriggerFields() {
@@ -343,6 +405,7 @@ function syncTriggerFields() {
 
 function fillForm(project) {
   editingId = project.id;
+  editingPrinters = JSON.parse(JSON.stringify(project.printers || []));
   $('#editorTitle').textContent = 'Editar proyecto';
   $('#projectName').value = project.name;
   $('#triggerType').value = project.source.type;
@@ -351,10 +414,175 @@ function fillForm(project) {
   $('#pollInterval').value = String(Math.max(5, Math.round(project.source.intervalMs / 1000)));
   $('#processInitialRead').checked = Boolean(project.source.emitInitial);
   $('#ticketTemplate').value = project.template;
+  $('#projectPaperWidth').value = String(project.paperWidth || 58);
+  $('#designerPaperWidth').value = String(project.paperWidth || 58);
+  designer.canvas.dataset.paperWidth = String(project.paperWidth || 58);
+  $('#projectBleService').value = project.printers?.find(printer => printer.profile?.service)?.profile.service || driver.bleService;
+  $('#projectBleCharacteristic').value = project.printers?.find(printer => printer.profile?.characteristic)?.profile.characteristic || driver.bleCharacteristic;
+  $('#projectBleChunkSize').value = String(project.printers?.find(printer => printer.profile?.chunkSize)?.profile.chunkSize || driver.bleChunkSize);
+  $('#projectSerialBaudRate').value = String(project.printers?.find(printer => printer.profile?.baudRate)?.profile.baudRate || driver.serialBaudRate);
   designer.setTemplate(project.template);
   setMappingEditor(project.mapping);
+  renderProjectPrinterList();
   syncTriggerFields();
   $('#editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function printerProfileFromForm() {
+  return {
+    service: $('#projectBleService').value.trim(),
+    characteristic: $('#projectBleCharacteristic').value.trim(),
+    chunkSize: Number($('#projectBleChunkSize').value),
+    baudRate: Number($('#projectSerialBaudRate').value)
+  };
+}
+
+function projectPrinterDriver(projectId, printerId) {
+  return draftPrinterDrivers.get(printerId) || projectPrinterDrivers.get(`${projectId}:${printerId}`) || null;
+}
+
+function renderProjectPrinterList() {
+  const container = $('#projectPrinterList');
+  if (!container) return;
+  container.replaceChildren();
+  if (!editingPrinters.length) {
+    const empty = document.createElement('div');
+    empty.className = 'hint';
+    empty.textContent = 'Aún no hay impresoras vinculadas. Puedes asociar varias ahora o agregarlas después.';
+    container.append(empty);
+    return;
+  }
+  for (const printer of editingPrinters) {
+    const row = document.createElement('div');
+    row.className = 'project-printer-row';
+    row.dataset.printerId = printer.id;
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = printer.name;
+    const type = { bluetooth: 'Bluetooth LE', usb: 'USB', serial: 'Serie' }[printer.type] || printer.type;
+    const activeDriver = projectPrinterDriver(editingId, printer.id);
+    const connected = Boolean(activeDriver?.connected);
+    const detail = document.createElement('small');
+    detail.textContent = `${type} · ${connected ? 'Conectada' : printer.deviceId ? 'Desconectada' : 'Pendiente de vincular'}${printer.type === 'serial' ? ` · ${printer.profile?.baudRate || 9600} bps` : ''}`;
+    info.append(title, detail);
+    const actions = document.createElement('div');
+    actions.className = 'printer-row-actions';
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.checked = printer.enabled !== false;
+    toggle.setAttribute('aria-label', `Usar ${printer.name} para imprimir`);
+    toggle.dataset.printerToggle = printer.id;
+    const toggleLabel = document.createElement('label');
+    toggleLabel.className = 'check-row';
+    toggleLabel.append(toggle, document.createTextNode('Activa'));
+    const connect = document.createElement('button');
+    connect.type = 'button';
+    connect.className = 'btn small';
+    connect.dataset.printerAction = connected ? 'disconnect' : printer.deviceId ? 'connect' : 'pair';
+    connect.dataset.printerId = printer.id;
+    connect.textContent = connected ? 'Desconectar' : printer.deviceId ? 'Conectar' : 'Vincular';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn small danger';
+    remove.dataset.printerAction = 'remove';
+    remove.dataset.printerId = printer.id;
+    remove.textContent = 'Quitar';
+    actions.append(toggleLabel, connect);
+    if (printer.deviceId && !connected) {
+      const pair = document.createElement('button');
+      pair.type = 'button';
+      pair.className = 'btn small';
+      pair.dataset.printerAction = 'pair';
+      pair.dataset.printerId = printer.id;
+      pair.textContent = 'Volver a vincular';
+      actions.append(pair);
+    }
+    actions.append(remove);
+    row.append(info, actions);
+    container.append(row);
+  }
+}
+
+function configurePrinterDriver(target, printer) {
+  const profile = printer?.profile || printerProfileFromForm();
+  if (profile.service) target.bleService = profile.service;
+  if (profile.characteristic) target.bleCharacteristic = profile.characteristic;
+  target.bleChunkSize = [20, 64, 128, 182, 244].includes(Number(profile.chunkSize)) ? Number(profile.chunkSize) : 20;
+  target.serialBaudRate = [9600, 19200, 38400, 57600, 115200].includes(Number(profile.baudRate)) ? Number(profile.baudRate) : 9600;
+}
+
+async function connectProjectPrinter(project, printer, { forcePair = false } = {}) {
+  const key = `${project.id}:${printer.id}`;
+  let target = projectPrinterDrivers.get(key);
+  if (target?.connected && !forcePair) return target.name;
+  if (!target || forcePair) {
+    if (target) await target.disconnect();
+    target = new PrinterDriver({ onStatus: () => renderProjectPrinterList() });
+    configurePrinterDriver(target, printer);
+    projectPrinterDrivers.set(key, target);
+  }
+  try {
+    const devices = await target.availableDevices();
+    let name;
+    if (!forcePair && printer.deviceId && target.authorizedDevices.has(printer.deviceId)) {
+      name = await target.connectAuthorizedDevice(printer.deviceId);
+    } else if (forcePair || !printer.deviceId) {
+      if (printer.type === 'bluetooth') name = await target.connectBluetooth();
+      else if (printer.type === 'usb') name = await target.connectUsb();
+      else if (printer.type === 'serial') name = await target.connectSerial();
+    } else {
+      throw new Error('Este navegador no tiene el permiso guardado. Pulsa “Volver a vincular” y elige la impresora.');
+    }
+    const refreshed = await target.availableDevices();
+    const descriptor = refreshed.find(item => target.authorizedDevices.get(item.id)?.device === target.device);
+    if (descriptor && descriptor.id !== printer.deviceId) {
+      const updated = { ...printer, deviceId: descriptor.id, name: name || descriptor.name };
+      updateEditingPrinter(updated);
+    }
+    renderProjectPrinterList();
+    log(`Impresora del proyecto ${project.name} conectada: ${name || printer.name}.`, 'ok');
+    return name || printer.name;
+  } catch (error) {
+    if (!target.connected) projectPrinterDrivers.delete(key);
+    renderProjectPrinterList();
+    throw error;
+  }
+}
+
+function updateEditingPrinter(updated) {
+  editingPrinters = editingPrinters.map(item => item.id === updated.id ? updated : item);
+  renderProjectPrinterList();
+}
+
+async function pairProjectPrinter(type, replaceId = null) {
+  if (!['bluetooth', 'usb', 'serial'].includes(type)) return;
+  const profile = printerProfileFromForm();
+  const printerId = replaceId || crypto.randomUUID();
+  const base = editingPrinters.find(item => item.id === printerId) || { id: printerId, type, name: type === 'bluetooth' ? 'Impresora Bluetooth LE' : type === 'usb' ? 'Impresora USB' : 'Impresora Serie', deviceId: '', enabled: true, profile };
+  const candidate = { ...base, type, profile };
+  const target = new PrinterDriver({ onStatus: () => renderProjectPrinterList() });
+  configurePrinterDriver(target, candidate);
+  try {
+    let name;
+    if (type === 'bluetooth') name = await target.connectBluetooth();
+    else if (type === 'usb') name = await target.connectUsb();
+    else name = await target.connectSerial();
+    const devices = await target.availableDevices();
+    const descriptor = devices.find(item => target.authorizedDevices.get(item.id)?.device === target.device);
+    if (!descriptor) throw new Error('No se pudo identificar el permiso de esta impresora. Intenta vincularla de nuevo.');
+    const printer = { ...candidate, deviceId: descriptor.id, name: name || descriptor.name };
+    editingPrinters = replaceId
+      ? editingPrinters.map(item => item.id === replaceId ? printer : item)
+      : [...editingPrinters, printer];
+    draftPrinterDrivers.set(printer.id, target);
+    renderProjectPrinterList();
+    toast(`${printer.name} vinculada a este proyecto. Guarda el proyecto para conservar el vínculo.`);
+    log(`Impresora vinculada al borrador del proyecto: ${printer.name}.`, 'ok');
+  } catch (error) {
+    await target.disconnect().catch(() => {});
+    toast(error.message);
+    log(`No se pudo vincular la impresora: ${error.message}`, 'error');
+  }
 }
 
 function mappingField(labelText, control) {
@@ -488,27 +716,39 @@ async function handleEvent(event, project, { allowRawBt = false } = {}) {
   eventsProcessed += 1;
   updateCounters();
   showPreview(project, data);
-  const rawBtAllowedHere = allowRawBt && rawBtActive;
-  if (!driver.connected && !rawBtAllowedHere) {
-    log(`Evento de ${project.name} procesado; no se imprimió porque no hay impresora conectada.`, 'info');
-    return { processed: true, sent: false, message: 'Evento procesado; conecta una impresora en PrintLink para enviar el ticket.' };
+  const configured = Array.isArray(project.printers) && project.printers.length > 0;
+  const assigned = configured
+    ? project.printers.filter(printer => printer.enabled !== false).map(printer => ({ printer, target: projectPrinterDrivers.get(`${project.id}:${printer.id}`) }))
+    : driver.connected || (allowRawBt && rawBtActive) ? [{ printer: null, target: driver }] : [];
+  if (!assigned.length) {
+    const message = configured ? 'No hay impresoras activadas en este proyecto.' : 'Evento procesado; vincula una impresora a este proyecto o conecta una en el panel Impresora.';
+    log(`Evento de ${project.name} procesado; no se imprimió: ${message}`, 'info');
+    return { processed: true, sent: false, message };
   }
-  try {
-    if (rawBtAllowedHere) {
-      log(`Solicitud de traspaso a RawBT iniciada para ${project.name}; confirma el resultado en RawBT.`, 'info');
-      await enqueuePrint(() => driver.printViaRawBT(project.template, data));
-      return { processed: true, sent: false, message: 'Traspaso iniciado en RawBT; confirma la recepción en esa app.' };
+  const outcomes = await Promise.all(assigned.map(async ({ printer, target }) => {
+    const name = printer?.name || target?.name || 'Impresora';
+    if (!target?.connected && !(allowRawBt && !printer && target?.mode === 'rawbt')) {
+      return { name, ok: false, message: `${name} no está conectada.` };
     }
-    await enqueuePrint(() => driver.print(project.template, data));
-    ticketsSent += 1;
-    updateCounters();
-    log(`El transporte ${driver.name} aceptó el envío de ${project.name}; no confirma la impresión física.`, 'ok');
-    return { processed: true, sent: true, message: 'El transporte aceptó el envío; PrintLink no confirma la impresión física.' };
-  } catch (error) {
-    log(`Error de impresión: ${error.message}`, 'error');
-    toast(error.message);
-    return { processed: true, sent: false, message: error.message };
-  }
+    try {
+      if (allowRawBt && !printer && target.mode === 'rawbt') {
+        await enqueuePrint(() => target.printViaRawBT(project.template, data), target);
+        return { name, ok: true, rawbt: true, message: 'Traspaso a RawBT iniciado.' };
+      }
+      await enqueuePrint(() => target.print(project.template, data), target);
+      return { name, ok: true, message: 'El transporte aceptó el envío.' };
+    } catch (error) { return { name, ok: false, message: error.message }; }
+  }));
+  const accepted = outcomes.filter(outcome => outcome.ok && !outcome.rawbt).length;
+  const rawbtSent = outcomes.some(outcome => outcome.rawbt);
+  ticketsSent += accepted;
+  updateCounters();
+  for (const result of outcomes) log(`${result.ok ? 'Envío aceptado' : 'No enviado'} · ${result.name}: ${result.message}`, result.ok ? 'ok' : 'error');
+  if (outcomes.some(outcome => !outcome.ok)) toast(outcomes.filter(outcome => !outcome.ok).map(outcome => outcome.message).join(' '));
+  const message = rawbtSent
+    ? 'Traspaso iniciado en RawBT; confirma la recepción en esa app.'
+    : `${accepted} de ${assigned.length} transporte(s) aceptaron el envío; PrintLink no confirma impresión física.`;
+  return { processed: true, sent: accepted > 0, message };
 }
 
 function switchTab(tab) {
@@ -581,8 +821,11 @@ $('#projectForm').addEventListener('submit', event => {
       },
       mapping: readMappingForm(),
       template: $('#ticketTemplate').value,
-      integration: projectManager.get(editingId)?.integration
+      integration: projectManager.get(editingId)?.integration,
+      printers: editingPrinters,
+      paperWidth: Number($('#projectPaperWidth').value)
     });
+    commitProjectPrinterDrivers(project);
     if (wasRunning) {
       engine.stop(project.id);
       log(`Conector detenido para aplicar los cambios de ${project.name}. Vuelve a conectarlo.`, 'info');
@@ -599,6 +842,41 @@ $('#projectForm').addEventListener('submit', event => {
 $('#cancelEditBtn').addEventListener('click', closeProjectEditor);
 $('#projectsBackBtn').addEventListener('click', closeProjectEditor);
 $('#newProjectBtn').addEventListener('click', () => openProjectEditor());
+$('#editorCard').addEventListener('click', event => {
+  const addButton = event.target.closest('[data-add-project-printer]');
+  if (addButton) { void pairProjectPrinter(addButton.dataset.addProjectPrinter); return; }
+  const button = event.target.closest('button[data-printer-action]');
+  if (!button) return;
+  const printer = editingPrinters.find(item => item.id === button.dataset.printerId);
+  if (!printer) return;
+  const { printerAction: action, printerId } = button.dataset;
+  if (action === 'remove') {
+    const draft = draftPrinterDrivers.get(printerId);
+    if (draft) { void draft.disconnect().catch(() => {}); draftPrinterDrivers.delete(printerId); }
+    editingPrinters = editingPrinters.filter(item => item.id !== printerId);
+    renderProjectPrinterList();
+  } else if (action === 'disconnect') {
+    const target = projectPrinterDriver(editingId, printerId);
+    if (target) void target.disconnect().then(renderProjectPrinterList).catch(error => toast(error.message));
+  } else if (action === 'pair') {
+    void pairProjectPrinter(printer.type, printerId);
+  } else if (action === 'connect') {
+    const project = editingId ? projectManager.get(editingId) : null;
+    if (project) void connectProjectPrinter(project, printer).catch(error => toast(error.message));
+    else void pairProjectPrinter(printer.type, printerId);
+  }
+});
+$('#projectPrinterList').addEventListener('change', event => {
+  const toggle = event.target.closest('[data-printer-toggle]');
+  if (!toggle) return;
+  editingPrinters = editingPrinters.map(printer => printer.id === toggle.dataset.printerToggle ? { ...printer, enabled: toggle.checked } : printer);
+  renderProjectPrinterList();
+});
+$('#projectPaperWidth').addEventListener('change', event => {
+  $('#designerPaperWidth').value = event.target.value;
+  designer.canvas.dataset.paperWidth = event.target.value;
+});
+$('#designerPaperWidth').addEventListener('change', event => { $('#projectPaperWidth').value = event.target.value; });
 
 function integrationAppUrl() {
   const url = new URL('./', location.href);
@@ -671,6 +949,142 @@ async function copyIntegrationText(selector) {
   }
 }
 
+function assistantProject() {
+  return projectManager.get($('#integrationProjectSelect').value);
+}
+
+function downloadAssistantBundle(project, { revoked = false } = {}) {
+  const bundle = projectManager.makeProjectBundle(project.id);
+  const blob = new Blob([JSON.stringify(bundle, null, 2), '\n'], { type: 'application/json' });
+  const link = document.createElement('a');
+  const slug = project.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'proyecto';
+  link.href = URL.createObjectURL(blob);
+  link.download = `printlink-${slug}-${project.id}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+  if (revoked) $('#assistantBundleStatus').textContent = 'Reemplaza el archivo MCP anterior por esta descarga para invalidar el código revocado.';
+  else $('#assistantBundleStatus').textContent = 'Archivo local exportado. Selecciónalo como PRINTLINK_PROJECT_FILE en el cliente MCP. Las respuestas MCP pueden llegar al proveedor si el modelo del asistente es remoto.';
+}
+
+function renderAssistantIntegrations() {
+  const select = $('#integrationProjectSelect');
+  if (!select) return;
+  const project = assistantProject();
+  const hasProject = Boolean(project);
+  $('#generateAssistantCodeBtn').disabled = !hasProject;
+  $('#exportAssistantBundleBtn').disabled = !hasProject;
+  $('#assistantCodeField').hidden = !hasProject || generatedAssistantProjectId !== project?.id || !generatedAssistantCode;
+  $('#assistantAccessCode').value = generatedAssistantProjectId === project?.id ? generatedAssistantCode || '' : '';
+  const grants = $('#assistantGrantList');
+  grants.replaceChildren();
+  if (!project) {
+    $('#antigravityConfig').value = '';
+    $('#claudeConfig').value = '';
+    $('#codexConfig').value = '';
+    return;
+  }
+  const bundlePath = `/ABSOLUTE/PATH/TO/printlink-${project.id}.json`;
+  const serverPath = '/ABSOLUTE/PATH/TO/printlink-pwa/mcp-server.js';
+  const code = generatedAssistantProjectId === project.id ? generatedAssistantCode : 'REEMPLAZA_CON_CODIGO_TEMPORAL';
+  const env = { PRINTLINK_PROJECT_FILE: bundlePath, PRINTLINK_PROJECT_ID: project.id, PRINTLINK_ACCESS_CODE: code };
+  $('#antigravityConfig').value = JSON.stringify({ mcpServers: { 'printlink-project': { command: 'node', args: [serverPath], env } } }, null, 2);
+  $('#claudeConfig').value = JSON.stringify({ mcpServers: { 'printlink-project': { type: 'stdio', command: 'node', args: [serverPath], env } } }, null, 2);
+  const toml = value => JSON.stringify(String(value));
+  $('#codexConfig').value = `[mcp_servers.printlink_project]\ncommand = "node"\nargs = [${toml(serverPath)}]\n\n[mcp_servers.printlink_project.env]\nPRINTLINK_PROJECT_FILE = ${toml(bundlePath)}\nPRINTLINK_PROJECT_ID = ${toml(project.id)}\nPRINTLINK_ACCESS_CODE = ${toml(code)}\n`;
+  const now = Date.now();
+  for (const grant of project.integration?.assistantGrants || []) {
+    const active = grant.expiresAt > now;
+    const row = document.createElement('div');
+    row.className = 'assistant-grant-row';
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = active ? 'Código temporal activo' : 'Código vencido';
+    const detail = document.createElement('small');
+    detail.textContent = `Caduca ${new Date(grant.expiresAt).toLocaleString('es-MX')} · ID ${grant.id}`;
+    info.append(title, detail);
+    row.append(info);
+    if (active) {
+      const revoke = document.createElement('button');
+      revoke.type = 'button';
+      revoke.className = 'btn small danger';
+      revoke.textContent = 'Revocar';
+      revoke.dataset.revokeGrant = grant.id;
+      row.append(revoke);
+    }
+    grants.append(row);
+  }
+}
+
+async function generateAssistantCode() {
+  const project = assistantProject();
+  if (!project) return toast('Selecciona primero un proyecto.');
+  if (!crypto?.getRandomValues || !crypto?.subtle) return toast('Se requiere un navegador seguro (HTTPS) para generar un código.');
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const code = `plp_${[...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)));
+  const tokenHash = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const hours = Number($('#assistantCodeLifetime').value) || 4;
+  const grant = { id: crypto.randomUUID(), tokenHash, createdAt: new Date().toISOString(), expiresAt: Date.now() + hours * 60 * 60 * 1000 };
+  const updated = projectManager.upsert({ ...project, integration: { ...project.integration, assistantGrants: [grant] } });
+  generatedAssistantCode = code;
+  generatedAssistantProjectId = updated.id;
+  $('#integrationProjectSelect').value = updated.id;
+  renderAssistantIntegrations();
+  downloadAssistantBundle(updated);
+  toast(`Código generado por ${hours} h. Guarda la descarga y copia el código a la configuración MCP local.`);
+}
+
+async function importAssistantBundle(file) {
+  if (!file) return;
+  const selected = assistantProject();
+  if (!selected) { toast('Selecciona el proyecto que vas a actualizar.'); return; }
+  try {
+    const bundle = JSON.parse(await file.text());
+    if (!window.confirm(`Importar cambios de “${selected.name}” desde ${file.name}? Se reemplazará su configuración local de origen, mapeo, ticket y perfiles de impresora.`)) return;
+    if (!bundle || bundle.version !== 1 || !bundle.project || String(bundle.project.id || '') !== selected.id) throw new Error('El archivo no corresponde al proyecto seleccionado.');
+    if (engine.isRunning(selected.id)) engine.stop(selected.id);
+    connectorStates.delete(selected.id);
+    await disconnectProjectPrinterDrivers(selected.id);
+    const project = projectManager.importProjectBundle(bundle, selected.id);
+    $('#assistantBundleStatus').textContent = `Cambios importados en “${project.name}”. El conector se detuvo y sus impresoras se desconectaron; revisa y vuelve a conectar.`;
+    renderProjects();
+    toast('Configuración importada en el proyecto seleccionado.');
+    log(`Configuración importada desde MCP para ${project.name}; revisa los cambios antes de conectar.`, 'ok');
+  } catch (error) {
+    toast(error.message);
+    $('#assistantBundleStatus').textContent = error.message;
+  } finally { $('#assistantBundleFile').value = ''; }
+}
+
+$('#integrationProjectSelect').addEventListener('change', () => {
+  generatedAssistantCode = null;
+  generatedAssistantProjectId = null;
+  renderAssistantIntegrations();
+});
+$('#generateAssistantCodeBtn').addEventListener('click', () => { void generateAssistantCode().catch(error => toast(error.message)); });
+$('#copyAssistantCodeBtn').addEventListener('click', () => copyIntegrationText('#assistantAccessCode'));
+$('#exportAssistantBundleBtn').addEventListener('click', () => {
+  const project = assistantProject();
+  if (project) downloadAssistantBundle(project);
+});
+$('#assistantBundleFile').addEventListener('change', event => { void importAssistantBundle(event.target.files?.[0]); });
+$('#assistantGrantList').addEventListener('click', event => {
+  const button = event.target.closest('[data-revoke-grant]');
+  if (!button) return;
+  const project = assistantProject();
+  if (!project || !window.confirm('¿Revocar este código? Después reemplaza el archivo de proyecto local que usa el servidor MCP.')) return;
+  const updated = projectManager.upsert({
+    ...project,
+    integration: { ...project.integration, assistantGrants: (project.integration?.assistantGrants || []).filter(grant => grant.id !== button.dataset.revokeGrant) }
+  });
+  generatedAssistantCode = null;
+  generatedAssistantProjectId = null;
+  downloadAssistantBundle(updated, { revoked: true });
+  renderAssistantIntegrations();
+  toast('Código revocado en PrintLink. Reemplaza el archivo MCP anterior por la descarga.');
+});
+$$('.copy-assistant-config').forEach(button => button.addEventListener('click', () => copyIntegrationText(`#${button.dataset.config}`)));
+
 $('#integrationSaveBtn').addEventListener('click', () => {
   const current = projectManager.get(integrationProjectId);
   if (!current) return toast('No se encontró el proyecto de integración.');
@@ -717,12 +1131,13 @@ $('#projectList').addEventListener('click', async event => {
       toast('Copia creada. Revisa su origen antes de conectarla.');
     } catch (error) { toast(error.message); }
   }
-  if (action === 'delete') {
-    if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
-    try {
-      engine.stop(id);
-      connectorStates.delete(id);
-      projectManager.remove(id);
+    if (action === 'delete') {
+      if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
+      try {
+        engine.stop(id);
+        connectorStates.delete(id);
+        await disconnectProjectPrinterDrivers(id);
+        projectManager.remove(id);
       log(`Proyecto eliminado: ${project.name}.`, 'info');
     } catch (error) { toast(error.message); }
   }
@@ -773,6 +1188,23 @@ async function printSample() {
 
 async function printDesignerSample() {
   const sample = { titulo: 'Pedido de ejemplo', numero: 'PRUEBA', fecha: new Date().toLocaleString('es-MX'), detalle: 'Prueba de diseño ESC/POS', qr: '' };
+  const inEditor = !$('#editorCard').hidden;
+  const project = inEditor ? projectManager.get(editingId) : projectManager.get($('#monitorProjectSelect').value);
+  const printers = inEditor ? editingPrinters : project?.printers || [];
+  if (printers.length) {
+    const targets = printers.filter(printer => printer.enabled !== false).map(printer => ({ printer, target: draftPrinterDrivers.get(printer.id) || projectPrinterDrivers.get(`${project?.id || editingId}:${printer.id}`) }));
+    const ready = targets.filter(item => item.target?.connected);
+    if (!ready.length) { toast(printers.some(printer => printer.enabled !== false) ? 'Conecta al menos una impresora activa de este proyecto antes de probar el ticket.' : 'Activa al menos una impresora de este proyecto.'); return; }
+    const results = await Promise.all(ready.map(async ({ printer, target }) => {
+      try { await enqueuePrint(() => target.print($('#ticketTemplate').value, sample), target); return { name: printer.name, ok: true, message: 'transporte aceptó el envío' }; }
+      catch (error) { return { name: printer.name, ok: false, message: error.message }; }
+    }));
+    results.forEach(result => log(`Prueba del diseñador · ${result.name}: ${result.message}; impresión física sin confirmar.`, result.ok ? 'ok' : 'error'));
+    ticketsSent += results.filter(result => result.ok).length;
+    updateCounters();
+    toast(`${results.filter(result => result.ok).length} de ${ready.length} impresoras del proyecto aceptaron el trabajo de prueba.`);
+    return;
+  }
   try {
     if (rawBtActive) {
       log('Solicitud de traspaso del diseñador a RawBT iniciada; confirma el resultado en la app.', 'info');

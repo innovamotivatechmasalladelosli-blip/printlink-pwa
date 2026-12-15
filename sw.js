@@ -1,4 +1,4 @@
-const CACHE_NAME = 'printlink-shell-v11';
+const CACHE_NAME = 'printlink-shell-v12';
 const APP_SHELL = [
   './', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png',
   './app.css', './app.js', './project-manager.js', './connector-engine.js', './data-mapper.js', './web-bridge.js', './printlink-sdk.js',
