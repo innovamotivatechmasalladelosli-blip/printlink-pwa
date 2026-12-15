@@ -13,6 +13,7 @@ let rawBtActive = false;
 let designer = null;
 let eventsProcessed = 0;
 let ticketsSent = 0;
+const connectorStates = new Map();
 let printQueue = Promise.resolve();
 const STARTER_MAPPING = [
   { target: 'titulo', path: 'event.type' },
@@ -48,6 +49,21 @@ function updateCounters() {
   $('#printedCount').textContent = String(ticketsSent);
 }
 
+function projectConnectorStatus(project) {
+  if (project.source.type === 'manual') return { key: 'manual', label: 'Entrada manual' };
+  const state = connectorStates.get(project.id);
+  const labels = {
+    connecting: { key: 'connecting', label: 'Conectando' },
+    connected: { key: 'connected', label: 'Origen conectado' },
+    reconnecting: { key: 'reconnecting', label: 'Reconectando' },
+    error: { key: 'error', label: 'Error del origen' }
+  };
+  if (labels[state]) return labels[state];
+  return engine.isRunning(project.id)
+    ? { key: 'running', label: 'Conector iniciado' }
+    : { key: 'ready', label: 'Listo para conectar' };
+}
+
 function enqueuePrint(operation) {
   const destination = { mode: driver.mode, device: driver.device, characteristic: driver.characteristic };
   const task = printQueue.then(() => {
@@ -78,7 +94,7 @@ function updatePrinter(state, name) {
   dot.className = `status-dot ${connected ? 'good' : selectedRawBt ? 'warn' : 'neutral'}`;
   rawBtActive = selectedRawBt;
   setPrinterHeader(state, name);
-  $('#printerMetricFoot').textContent = connected ? `Enlace activo · ${name}` : selectedRawBt ? 'RawBT listo para envío manual' : 'Sin destino de impresión conectado';
+  $('#printerMetricFoot').textContent = connected ? `Enlace activo · ${name} · sin confirmación física` : selectedRawBt ? 'RawBT listo · confirma el traspaso en la app' : 'Sin destino de impresión conectado';
   if (designer) void designer.refreshPrinters();
 }
 
@@ -86,7 +102,11 @@ const projectManager = new ProjectManager(() => renderProjects());
 const driver = new PrinterDriver({ onStatus: updatePrinter });
 const engine = new ConnectorEngine({
   onLog: (message, kind) => log(message, kind),
-  onStatus: () => updateConnectorSummary()
+  onStatus: (id, status) => {
+    if (status === 'stopped') connectorStates.delete(id);
+    else connectorStates.set(id, status);
+    updateConnectorSummary();
+  }
 });
 
 function updateConnectorSummary() {
@@ -109,8 +129,14 @@ function updateConnectorSummary() {
   $$('.project-row').forEach(row => {
     const button = row.querySelector('[data-action="run"]');
     const project = projectManager.get(row.dataset.id);
+    const status = row.querySelector('.project-state');
+    const currentStatus = project ? projectConnectorStatus(project) : null;
     if (button) button.textContent = engine.isRunning(row.dataset.id) ? '■ Detener' : project?.source.type === 'manual' ? 'Manual' : '▷ Conectar';
     if (button && project?.source.type === 'manual') button.disabled = true;
+    if (status && currentStatus) {
+      status.textContent = currentStatus.label;
+      status.dataset.state = currentStatus.key;
+    }
   });
 }
 
@@ -160,11 +186,25 @@ function renderProjects() {
     info.className = 'project-info';
     const name = document.createElement('strong');
     name.textContent = project.name;
+    const title = document.createElement('div');
+    title.className = 'project-title-row';
+    const type = document.createElement('span');
+    type.className = `project-type type-${project.source.type}`;
+    type.textContent = project.source.type === 'manual' ? 'Manual' : project.source.type.toUpperCase();
+    title.append(name, type);
     const detail = document.createElement('small');
     detail.textContent = project.source.type === 'manual'
       ? 'Manual · recibe JSON desde este dispositivo'
       : `${project.source.type.toUpperCase()} · ${safeSourceLabel(project.source.url)}`;
-    info.append(name, detail);
+    const meta = document.createElement('div');
+    meta.className = 'project-meta';
+    const status = document.createElement('span');
+    const connectorStatus = projectConnectorStatus(project);
+    status.className = 'project-state';
+    status.dataset.state = connectorStatus.key;
+    status.textContent = connectorStatus.label;
+    meta.append(status);
+    info.append(title, detail, meta);
     const actions = document.createElement('div');
     actions.className = 'project-actions';
     actions.append(
@@ -263,6 +303,7 @@ function syncTriggerFields() {
   $('#urlField').classList.toggle('hidden', manual);
   $('#intervalField').classList.toggle('hidden', type !== 'rest');
   $('#restInitialField').classList.toggle('hidden', type !== 'rest');
+  $('#sseEventField').classList.toggle('hidden', type !== 'sse');
   $('#sourceUrl').required = !manual;
 }
 
@@ -271,6 +312,7 @@ function fillForm(project) {
   $('#editorTitle').textContent = 'Editar proyecto';
   $('#projectName').value = project.name;
   $('#triggerType').value = project.source.type;
+  $('#sseEventName').value = project.source.eventName || '';
   $('#sourceUrl').value = project.source.url;
   $('#pollInterval').value = String(Math.max(5, Math.round(project.source.intervalMs / 1000)));
   $('#processInitialRead').checked = Boolean(project.source.emitInitial);
@@ -426,7 +468,7 @@ async function handleEvent(event, project, { allowRawBt = false } = {}) {
     await enqueuePrint(() => driver.print(project.template, data));
     ticketsSent += 1;
     updateCounters();
-    log(`Ticket enviado al transporte ${driver.name}: ${project.name}.`, 'ok');
+    log(`El transporte ${driver.name} aceptó el envío de ${project.name}; no confirma la impresión física.`, 'ok');
   } catch (error) { log(`Error de impresión: ${error.message}`, 'error'); toast(error.message); }
   return true;
 }
@@ -494,6 +536,7 @@ $('#projectForm').addEventListener('submit', event => {
       name: $('#projectName').value,
       source: {
         type: $('#triggerType').value,
+        eventName: $('#triggerType').value === 'sse' ? $('#sseEventName').value : '',
         url: $('#triggerType').value === 'manual' ? '' : $('#sourceUrl').value,
         intervalMs: Number($('#pollInterval').value) * 1000,
         emitInitial: $('#processInitialRead').checked
@@ -505,6 +548,7 @@ $('#projectForm').addEventListener('submit', event => {
       engine.stop(project.id);
       log(`Conector detenido para aplicar los cambios de ${project.name}. Vuelve a conectarlo.`, 'info');
     }
+    connectorStates.delete(project.id);
     $('#monitorProjectSelect').value = project.id;
     log(`Proyecto guardado localmente: ${project.name}.`, 'ok');
     showPreview(project);
@@ -531,6 +575,7 @@ $('#projectList').addEventListener('click', async event => {
     if (!window.confirm(`¿Eliminar el proyecto “${project.name}” de este dispositivo?`)) return;
     try {
       engine.stop(id);
+      connectorStates.delete(id);
       projectManager.remove(id);
       log(`Proyecto eliminado: ${project.name}.`, 'info');
     } catch (error) { toast(error.message); }
@@ -575,8 +620,8 @@ async function printSample() {
     await enqueuePrint(() => driver.print(template, sample));
     ticketsSent += 1;
     updateCounters();
-    log('Ticket de prueba enviado al transporte seleccionado.', 'ok');
-    toast('El transporte aceptó el trabajo de prueba.');
+    log('El transporte aceptó los datos de prueba; la impresión física no está confirmada.', 'ok');
+    toast('Datos aceptados por el transporte; impresión física sin confirmar.');
   } catch (error) { log(`Prueba de impresión fallida: ${error.message}`, 'error'); toast(error.message); }
 }
 
@@ -591,8 +636,8 @@ async function printDesignerSample() {
     await enqueuePrint(() => driver.print($('#ticketTemplate').value, sample));
     ticketsSent += 1;
     updateCounters();
-    log(`Prueba de diseño aceptada por ${driver.name}.`, 'ok');
-    toast('El transporte aceptó la prueba de diseño.');
+    log(`El transporte ${driver.name} aceptó la prueba de diseño; impresión física sin confirmar.`, 'ok');
+    toast('Datos de prueba aceptados por el transporte.');
   } catch (error) { log(`Prueba de impresión fallida: ${error.message}`, 'error'); toast(error.message); }
 }
 $('#quickPrintBtn').addEventListener('click', printSample);

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/data-mapper.test.mjs && node tests/connector-engine.test.mjs && node tests/printer-driver.test.mjs"
+    "test": "node tests/data-mapper.test.mjs && node tests/connector-engine.test.mjs && node tests/printer-driver.test.mjs",
+    "test:browser": "node tests/browser-smoke.mjs"
   }
 }

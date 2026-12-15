@@ -63,7 +63,7 @@ globalThis.localStorage = {
   }
 };
 globalThis.location = { origin: 'https://printlink.example', pathname: '/index.html', search: '', hash: '' };
-globalThis.history = { replaceState(_state, _title, url) { globalThis.location.search = new URL(url).search; } };
+globalThis.history = { replaceState(_state, _title, url) { globalThis.location.search = new URL(url, globalThis.location.origin).search; } };
 
 const manager = new ProjectManager();
 const project = manager.upsert({
@@ -88,13 +88,48 @@ const restProject = manager.upsert({
   source: { type: 'rest', url: 'https://api.example.test/events', intervalMs: 5000, emitInitial: true },
   template: '{{numero}}'
 });
+const namedSseProject = manager.upsert({
+  name: 'SSE nombrado',
+  source: { type: 'sse', url: 'https://api.example.test/stream', eventName: 'order.created' }
+});
+assert.equal(namedSseProject.source.eventName, 'order.created', 'conserva el nombre del evento SSE configurado');
+assert.throws(() => manager.upsert({ name: 'SSE inválido', source: { type: 'sse', url: 'https://api.example.test/stream', eventName: 'order created' } }), /nombre del evento SSE/);
 const loadedManager = new ProjectManager();
 assert.equal(loadedManager.get(restProject.id).source.emitInitial, true, 'conserva la opción de procesar la primera respuesta REST');
 assert.equal(loadedManager.get(restProject.id).updatedAt, restProject.updatedAt, 'conserva updatedAt al cargar');
+assert.equal(loadedManager.get(namedSseProject.id).source.eventName, 'order.created', 'persiste el evento SSE al recargar');
+const originalCreatedAt = project.createdAt;
+const editedProject = manager.upsert({ ...project, name: 'Pedidos editado' });
+assert.equal(editedProject.createdAt, originalCreatedAt, 'editar conserva la fecha de creación del proyecto');
+assert.ok(Number.isFinite(Date.parse(editedProject.updatedAt)), 'editar guarda una fecha de actualización válida');
 const idsBeforeFailedSave = manager.list().map(item => item.id);
 failStorageWrites = true;
 assert.throws(() => manager.upsert({ name: 'No debe persistir', source: { type: 'manual' } }), /No hay espacio disponible/);
 failStorageWrites = false;
 assert.deepEqual(manager.list().map(item => item.id), idsBeforeFailedSave, 'revierte el estado en memoria si falla la persistencia');
+
+const apiKeyProject = manager.upsert({ name: 'URL protegida', source: { type: 'rest', url: 'https://api.example.test/events?X-Api-Key=secret' } });
+assert.throws(() => manager.makeShareUrl(apiKeyProject.id), /parece secreto/, 'no comparte claves dentro de parámetros URL con nombres comunes');
+const hashTokenProject = manager.upsert({ name: 'Token en fragmento', source: { type: 'rest', url: 'https://api.example.test/events#access_token=secret' } });
+assert.throws(() => manager.makeShareUrl(hashTokenProject.id), /parece secreto/, 'también protege tokens en el fragmento URL');
+
+store.set('printlink.projects.v1', JSON.stringify([
+  { ...project, id: 'duplicate', createdAt: 'fecha inválida', updatedAt: 12 },
+  { ...project, id: 'duplicate', createdAt: '2025-01-01T00:00:00.000Z', updatedAt: {} }
+]));
+const repairedManager = new ProjectManager();
+assert.equal(repairedManager.list().length, 2, 'conserva proyectos reparables aunque el almacenamiento estuviera inconsistente');
+assert.notEqual(repairedManager.list()[0].id, repairedManager.list()[1].id, 'repara IDs duplicados');
+assert.ok(repairedManager.list().every(item => Number.isFinite(Date.parse(item.createdAt)) && Number.isFinite(Date.parse(item.updatedAt))), 'normaliza fechas inválidas');
+assert.equal(new ProjectManager().list().length, 2, 'persiste los datos reparados para las siguientes cargas');
+
+store.clear();
+location.search = new URL(shareUrl).search;
+const importManager = new ProjectManager();
+const imported = await importManager.importFromLocation();
+assert.equal(imported.name, project.name, 'importa el proyecto compartido');
+assert.notEqual(imported.id, project.id, 'la importación crea una copia independiente');
+assert.equal(imported.mapping.fields[0].target, 'numero', 'la copia conserva su mapeo');
+assert.equal(location.search, '', 'limpia el enlace de importación de la barra de direcciones');
 
 console.log('OK: mapeo visual, validación, persistencia, compatibilidad de proyectos y enlaces.');

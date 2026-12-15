@@ -10,6 +10,14 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[char]));
 
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function writePreference(key, value) {
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
+}
+
 function resolveSample(path) {
   return path.trim().split('.').reduce((value, key) => value == null ? '' : value[key], SAMPLE_DATA) ?? `{{${path}}}`;
 }
@@ -146,7 +154,7 @@ export class DocumentDesigner {
     this.paperWidthSelect = document.querySelector('#designerPaperWidth');
     this.savedRange = null;
     this.bind();
-    const savedWidth = localStorage.getItem('printlink.paperWidth');
+    const savedWidth = readPreference('printlink.paperWidth');
     if (['58', '80'].includes(savedWidth)) this.paperWidthSelect.value = savedWidth;
     this.canvas.dataset.paperWidth = this.paperWidthSelect.value;
     this.setTemplate(this.templateInput.value);
@@ -182,7 +190,9 @@ export class DocumentDesigner {
     document.querySelector('#designerPrintBtn').addEventListener('click', () => this.onPrint());
     this.paperWidthSelect.addEventListener('change', event => {
       this.canvas.dataset.paperWidth = event.target.value;
-      localStorage.setItem('printlink.paperWidth', event.target.value);
+      if (!writePreference('printlink.paperWidth', event.target.value)) {
+        this.onToast('No se pudo guardar el ancho del papel; se aplicará solo durante esta sesión.');
+      }
     });
     this.printerSelect.addEventListener('change', event => void this.selectPrinter(event.target.value));
     document.querySelector('#designerBluetoothBtn').addEventListener('click', () => void this.connectBluetooth());

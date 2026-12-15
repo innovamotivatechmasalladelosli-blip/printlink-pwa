@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PrinterDriver, renderEscPos } from '../printer-driver.js';
 
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 const store = new Map();
 globalThis.localStorage = {
   getItem(key) { return store.get(key) ?? null; },
@@ -36,4 +37,59 @@ driver.characteristic = {
 await driver.writeBluetooth(new Uint8Array(51));
 assert.deepEqual(chunks, [20, 20, 11], 'fragmenta a un tamaño conservador de 20 bytes');
 
-console.log('OK: plantilla ESC/POS, perfil BLE local y envío Bluetooth fragmentado.');
+const usableStorage = globalThis.localStorage;
+globalThis.localStorage = { getItem() { const error = new Error('almacenamiento bloqueado'); error.name = 'SecurityError'; throw error; } };
+const storageFallbackDriver = new PrinterDriver();
+assert.equal(storageFallbackDriver.bleService, '0000ae30-0000-1000-8000-00805f9b34fb', 'usa el perfil BLE predeterminado si no se puede leer el almacenamiento');
+globalThis.localStorage = usableStorage;
+
+const usbListeners = [];
+const usbWrites = [];
+const usbDevice = {
+  productName: 'USB de prueba',
+  opened: false,
+  configuration: { interfaces: [{ interfaceNumber: 2, alternates: [{ endpoints: [{ direction: 'out', endpointNumber: 5 }] }] }] },
+  async open() { this.opened = true; },
+  async claimInterface(number) { this.claimed = number; },
+  async transferOut(endpoint, data) { usbWrites.push([endpoint, data.length]); return { status: 'ok' }; },
+  async releaseInterface(number) { this.released = number; },
+  async close() { this.opened = false; }
+};
+const brokenUsbDevice = {
+  opened: false,
+  configuration: { interfaces: [{ interfaceNumber: 1, alternates: [{ endpoints: [{ direction: 'in', endpointNumber: 3 }] }] }] },
+  async open() { this.opened = true; },
+  async close() { this.opened = false; this.closed = true; }
+};
+const requestedDevices = [usbDevice, brokenUsbDevice];
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Test',
+    usb: {
+      addEventListener(name, callback) { if (name === 'disconnect') usbListeners.push(callback); },
+      async requestDevice() { return requestedDevices.shift(); }
+    }
+  }
+});
+const statuses = [];
+const usbDriver = new PrinterDriver({ onStatus: (state, name) => statuses.push([state, name]) });
+await usbDriver.connectUsb();
+assert.equal(usbDriver.connected, true, 'USB abierto se informa como enlace activo');
+await usbDriver.print('USB test');
+assert.ok(usbWrites.some(([endpoint, size]) => endpoint === 5 && size > 0), 'transmite bytes al endpoint USB configurado');
+usbListeners[0]({ device: usbDevice });
+assert.equal(usbDriver.connected, false, 'el evento de desconexión física limpia el estado del enlace');
+assert.equal(usbDriver.mode, null);
+assert.deepEqual(statuses.at(-1), ['disconnected', '—']);
+
+const brokenUsbDriver = new PrinterDriver();
+await assert.rejects(brokenUsbDriver.connectUsb(), /No se encontró un endpoint USB de salida/);
+assert.equal(brokenUsbDevice.opened, false, 'cierra el dispositivo si falla antes de reclamar un endpoint');
+assert.equal(brokenUsbDevice.closed, true);
+assert.equal(brokenUsbDriver.connected, false, 'una conexión fallida no se reporta como activa');
+
+if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+else delete globalThis.navigator;
+
+console.log('OK: ESC/POS, BLE fragmentado, USB aceptado y desconectado, y cierre de recursos tras fallos.');

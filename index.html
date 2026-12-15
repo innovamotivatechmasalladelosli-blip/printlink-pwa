@@ -48,7 +48,7 @@
               <select id="monitorProjectSelect" aria-label="Proyecto activo"><option value="">Selecciona un proyecto…</option></select>
               <button class="btn" id="probeSourceBtn" type="button">Probar origen</button>
               <button class="btn primary" id="connectSelectedBtn" type="button">Conectar fuente</button>
-              <button class="btn" id="quickPrintBtn" type="button">Imprimir ticket de prueba</button>
+              <button class="btn" id="quickPrintBtn" type="button">Enviar ticket de prueba</button>
             </div>
           </div>
 
@@ -56,7 +56,7 @@
             <article class="metric-card"><div class="metric-label">Proyectos</div><div class="metric-value" id="projectCount">0</div><div class="metric-foot">Guardados localmente</div></article>
             <article class="metric-card"><div class="metric-label">Fuentes en ejecución</div><div class="metric-value" id="activeCount">0</div><div class="metric-foot" id="connectorBadge">DETENIDAS</div></article>
             <article class="metric-card"><div class="metric-label">Eventos procesados</div><div class="metric-value" id="eventsCount">0</div><div class="metric-foot">Esta sesión · sin datos de ejemplo</div></article>
-            <article class="metric-card"><div class="metric-label">Tickets enviados</div><div class="metric-value" id="printedCount">0</div><div class="metric-foot" id="printerMetricFoot">A impresora o puente</div></article>
+            <article class="metric-card"><div class="metric-label">Envíos aceptados</div><div class="metric-value" id="printedCount">0</div><div class="metric-foot" id="printerMetricFoot">Por el transporte; sin confirmación física</div></article>
           </div>
 
           <div class="workbench-grid">
@@ -70,7 +70,7 @@
               <div class="pane-head"><div><div><h3>Procesar evento</h3><p>Pega un evento JSON para el proyecto seleccionado.</p></div></div></div>
               <label class="field-label" for="manualEventJson">Evento JSON</label>
               <textarea id="manualEventJson" class="code-input" spellcheck="false" placeholder='{"order":{"id":"A-1048","customer":"Ana"}}' aria-describedby="manualEventHint"></textarea>
-              <div class="manual-actions"><span class="hint" id="manualEventHint">Si hay impresora conectada, el evento puede generar un ticket físico.</span><button class="btn primary" id="manualEventBtn" type="button">Procesar evento</button></div>
+              <div class="manual-actions"><span class="hint" id="manualEventHint">Con un destino conectado, el evento intenta enviar un ticket. PrintLink no confirma la impresión física.</span><button class="btn primary" id="manualEventBtn" type="button">Procesar evento</button></div>
             </article>
 
             <article class="card pane preview-pane">
@@ -103,6 +103,7 @@
                 <div class="field" id="intervalField"><label for="pollInterval">Intervalo (segundos)</label><input id="pollInterval" type="number" min="5" max="3600" value="15"></div>
                 <div class="field full" id="urlField"><label for="sourceUrl">URL de la fuente</label><input id="sourceUrl" type="url" placeholder="https://api.ejemplo.com/events"><span class="hint">REST requiere JSON y CORS. SSE y WebSocket requieren un endpoint compatible. No incluyas claves ni contraseñas en la URL.</span></div>
                 <div class="field full hidden" id="restInitialField"><label class="check-row"><input id="processInitialRead" type="checkbox"><span>Procesar la primera respuesta REST</span></label><span class="hint">Desactivado evita reimprimir datos históricos; actívalo si la respuesta inicial contiene el evento que necesitas.</span></div>
+                <div class="field full hidden" id="sseEventField"><label for="sseEventName">Nombre del evento SSE (opcional)</label><input id="sseEventName" maxlength="80" placeholder="order.created"><span class="hint">Déjalo vacío para recibir eventos SSE estándar de tipo <code>message</code>; escribe el nombre si tu servidor envía eventos personalizados.</span></div>
                   </div>
                 </section>
 
@@ -156,7 +157,7 @@
                     <div class="designer-qr-tools"><input id="designerQrValue" aria-label="Contenido del QR" value="{{qr}}" placeholder="{{qr}}"><button class="btn small" type="button" id="designerQrBtn">＋ Código QR</button></div>
                   </div>
                   <div class="designer-stage"><div id="designerCanvas" class="designer-paper" data-paper-width="58" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Lienzo editable del ticket"></div></div>
-                  <div class="designer-actions"><p class="designer-hint">Edita el papel. Los marcadores se reemplazan con el evento procesado.</p><button class="btn small" type="button" id="designerPrintBtn">Imprimir prueba real</button></div>
+                  <div class="designer-actions"><p class="designer-hint">Edita el papel. Los marcadores se reemplazan con el evento procesado.</p><button class="btn small" type="button" id="designerPrintBtn">Enviar prueba al dispositivo</button></div>
                 </div>
                   <details class="designer-advanced"><summary>Plantilla ESC/POS avanzada</summary><textarea id="ticketTemplate" spellcheck="false">[CENTER][BIG]{{titulo}}[/BIG][/CENTER]
 Pedido #{{numero}}
@@ -198,7 +199,7 @@ Pedido #{{numero}}
             <article class="card pane">
               <div class="pane-head"><div><div><h3>Estado y diagnóstico</h3><p>Comprueba las capacidades del navegador y prueba la impresora.</p></div></div><span class="badge" id="deviceTypeBadge">NAVEGADOR</span></div>
               <p id="capabilityText">Detectando capacidades del navegador…</p>
-              <div class="toolbar"><button class="btn" id="disconnectBtn" type="button">Desconectar</button><button class="btn primary" id="printDeviceTestBtn" type="button">Imprimir ticket de prueba</button></div>
+              <div class="toolbar"><button class="btn" id="disconnectBtn" type="button">Desconectar</button><button class="btn primary" id="printDeviceTestBtn" type="button">Enviar ticket de prueba</button></div>
               <div class="disclaimer">Bluetooth y USB requieren HTTPS o localhost y navegador compatible. RawBT solo funciona en Android con la app instalada.</div>
             </article>
           </div>

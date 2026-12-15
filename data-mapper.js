@@ -158,7 +158,31 @@ for (const name of blocked) {
   try { Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false }); } catch {}
 }
 function readPath(value, path) {
-  const parts = String(path ?? '').split('.').filter(Boolean);
+  const input = String(path ?? '').trim();
+  if (!input || input.length > 240) return undefined;
+  const parts = [];
+  let index = 0;
+  while (index < input.length) {
+    let key;
+    if (input[index] === '[') {
+      const end = input.indexOf(']', index + 1);
+      if (end < 0) return undefined;
+      key = input.slice(index + 1, end);
+      if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) key = key.slice(1, -1);
+      index = end + 1;
+    } else {
+      let end = index;
+      while (end < input.length && input[end] !== '.' && input[end] !== '[' && input[end] !== ']') end += 1;
+      key = input.slice(index, end);
+      index = end;
+    }
+    if (!key || key === '__proto__' || key === 'prototype' || key === 'constructor') return undefined;
+    parts.push(key);
+    if (index < input.length && input[index] === '.') {
+      index += 1;
+      if (index >= input.length || input[index] === '.' || input[index] === '[') return undefined;
+    } else if (index < input.length && input[index] !== '[') return undefined;
+  }
   let current = value;
   for (const key of parts) {
     if (key === '__proto__' || key === 'prototype' || key === 'constructor' || current == null || !Object.prototype.hasOwnProperty.call(Object(current), key)) return undefined;

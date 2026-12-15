@@ -97,9 +97,13 @@ export class ConnectorEngine {
           if (Array.isArray(payload)) {
             for (const item of payload) {
               const id = this.itemId(item);
-              if (id) rememberBounded(seenIds, id);
-              else rememberBounded(seenValues, signature(item));
-              if (source.emitInitial) await emit(item);
+              const value = id ? '' : signature(item);
+              const duplicate = id ? seenIds.has(id) : seenValues.has(value);
+              if (!duplicate) {
+                if (id) rememberBounded(seenIds, id);
+                else rememberBounded(seenValues, value);
+                if (source.emitInitial) await emit(item);
+              }
               if (stopped) return;
             }
           } else {
@@ -169,7 +173,12 @@ export class ConnectorEngine {
       this.onStatus(project.id, 'connected');
       this.onLog(`SSE conectado: ${project.name}.`, 'ok');
     };
-    stream.onmessage = event => { if (!stopped) void emit(event.data); };
+    const handleMessage = event => { if (!stopped) void emit(event.data); };
+    if (project.source.eventName && typeof stream.addEventListener === 'function') {
+      stream.addEventListener(project.source.eventName, handleMessage);
+    } else {
+      stream.onmessage = handleMessage;
+    }
     stream.onerror = () => {
       if (stopped) return;
       this.onStatus(project.id, 'reconnecting');

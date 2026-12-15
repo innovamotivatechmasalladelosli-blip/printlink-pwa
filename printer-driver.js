@@ -10,6 +10,10 @@ const COMMON_BLE_SERVICES = [
 const encoder = new TextEncoder();
 const ESC = 0x1b, GS = 0x1d;
 
+function readPreference(key) {
+  try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; }
+}
+
 function bytes(...values) { return new Uint8Array(values); }
 function concat(chunks) {
   const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
@@ -89,9 +93,18 @@ export class PrinterDriver {
     this.characteristic = null;
     this.usbEndpoint = null;
     this.usbInterface = null;
-    this.bleService = localStorage.getItem('printlink.bleService') || DEFAULTS.bleService;
-    this.bleCharacteristic = localStorage.getItem('printlink.bleCharacteristic') || DEFAULTS.bleCharacteristic;
+    this.bleService = readPreference('printlink.bleService') || DEFAULTS.bleService;
+    this.bleCharacteristic = readPreference('printlink.bleCharacteristic') || DEFAULTS.bleCharacteristic;
     this.authorizedDevices = new Map();
+    this.usbDisconnectHandler = event => {
+      if (this.mode !== 'usb' || this.device !== event.device) return;
+      this.device = null;
+      this.usbEndpoint = null;
+      this.usbInterface = null;
+      this.mode = null;
+      this.onStatus('disconnected', '—');
+    };
+    globalThis.navigator?.usb?.addEventListener?.('disconnect', this.usbDisconnectHandler);
   }
 
   get connected() { return Boolean(this.mode && this.mode !== 'rawbt'); }
@@ -156,17 +169,39 @@ export class PrinterDriver {
       return this.name;
     }
     if (this.device === device && this.mode === 'usb' && device.opened) return this.name;
-    await device.open();
-    if (!device.configuration) await device.selectConfiguration(1);
-    const { endpoint, iface } = this.findUsbOutput(device);
-    if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
-    await device.claimInterface(iface.interfaceNumber);
-    this.device = device;
-    this.usbEndpoint = endpoint.endpointNumber;
-    this.usbInterface = iface.interfaceNumber;
-    this.mode = 'usb';
-    this.onStatus('connected', this.name);
-    return this.name;
+    return this.openUsbDevice(device);
+  }
+
+  async openUsbDevice(device) {
+    let claimedInterface = null;
+    try {
+      await device.open();
+      if (!device.configuration) await device.selectConfiguration(1);
+      const { endpoint, iface } = this.findUsbOutput(device);
+      if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
+      await device.claimInterface(iface.interfaceNumber);
+      claimedInterface = iface.interfaceNumber;
+      this.device = device;
+      this.usbEndpoint = endpoint.endpointNumber;
+      this.usbInterface = iface.interfaceNumber;
+      this.mode = 'usb';
+      this.onStatus('connected', this.name);
+      return this.name;
+    } catch (error) {
+      if (claimedInterface !== null) {
+        try { await device.releaseInterface(claimedInterface); } catch {}
+      }
+      if (device.opened) {
+        try { await device.close(); } catch {}
+      }
+      if (this.device === device) {
+        this.device = null;
+        this.usbEndpoint = null;
+        this.usbInterface = null;
+        this.mode = null;
+      }
+      throw error;
+    }
   }
 
   findUsbOutput(device) {
@@ -216,17 +251,7 @@ export class PrinterDriver {
     const device = await navigator.usb.requestDevice({ filters: [] });
     if (this.device === device && this.mode === 'usb' && device.opened) return this.name;
     if (this.device && this.device !== device) await this.disconnect();
-    await device.open();
-    if (!device.configuration) await device.selectConfiguration(1);
-    const { endpoint, iface } = this.findUsbOutput(device);
-    if (!endpoint || !iface) throw new Error('No se encontró un endpoint USB de salida.');
-    await device.claimInterface(iface.interfaceNumber);
-    this.device = device;
-    this.usbEndpoint = endpoint.endpointNumber;
-    this.usbInterface = iface.interfaceNumber;
-    this.mode = 'usb';
-    this.onStatus('connected', this.name);
-    return this.name;
+    return this.openUsbDevice(device);
   }
 
   async print(template, data = {}) {

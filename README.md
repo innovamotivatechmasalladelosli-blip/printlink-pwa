@@ -33,7 +33,7 @@ Abre `http://localhost:8000`. Web Bluetooth y WebUSB requieren contexto seguro y
 2. Configura el mapeo y la plantilla. El área de diagnóstico usa un JSON de ejemplo solo si pulsas **Probar mapeo**; no lo envía a la impresora.
 3. Guarda el proyecto. En **Monitor**, selecciónalo y pulsa **Probar origen** para realizar una consulta/handshake real, o **Conectar fuente** para dejar el conector funcionando mientras la pestaña permanezca abierta.
 4. En **Impresora**, vincula Bluetooth o USB, guarda los UUID del fabricante si el perfil BLE predeterminado no coincide y pulsa **Imprimir ticket de prueba**. La conexión BLE/USB por sí sola no prueba que el protocolo sea compatible.
-5. Para probar un flujo con datos reales sin fuente automática, selecciona el proyecto, pega el evento JSON en **Entrada manual** y pulsa **Procesar evento**. Con una impresora conectada, el evento puede producir un ticket físico.
+5. Para probar un flujo con datos reales sin fuente automática, selecciona el proyecto, pega el evento JSON en **Entrada manual** y pulsa **Procesar evento**. Con un destino conectado, PrintLink intenta enviar los datos; la app no confirma que el ticket haya salido físicamente.
 6. RawBT es una opción de traspaso manual para Android; la app RawBT muestra si recibió el trabajo.
 
 El ticket usa variables como `{{numero}}` y etiquetas `[B]negritas[/B]`, `[BIG]texto grande[/BIG]`, `[CENTER]centrado[/CENTER]` y `[QR:contenido]`.
@@ -41,6 +41,7 @@ El ticket usa variables como `{{numero}}` y etiquetas `[B]negritas[/B]`, `[BIG]t
 ## Límites de conectores e impresión
 
 - REST requiere una respuesta JSON y una API que permita el origen de la app. La consulta inicial se omite por defecto; en arreglos se deduplica por campos comunes (`id`, `eventId`, `orderId`, `numero`) o por contenido cuando no hay ID estable.
+- SSE escucha `message` de forma predeterminada; si el servidor usa eventos nombrados, configura su nombre en el proyecto.
 - Sin un ID/cursor estable, el navegador no puede garantizar entrega exactamente una vez si la fuente cambia o recicla eventos.
 - Cada fabricante BLE puede usar UUID, MTU, fragmentación y protocolo distintos. PrintLink usa fragmentos conservadores y permite configurar el servicio/característica, pero no cubre impresoras clásicas SPP.
 - USB requiere un endpoint de salida accesible a WebUSB; ciertos controladores de impresión mantienen el dispositivo fuera del acceso del navegador.
@@ -54,7 +55,7 @@ El ticket usa variables como `{{numero}}` y etiquetas `[B]negritas[/B]`, `[BIG]t
 npm test
 ```
 
-Las pruebas cubren mapeo, persistencia, lectura/deduplicación/cancelación REST, sonda de conexión, comandos ESC/POS y fragmentación BLE. Las APIs físicas requieren validación en el navegador y hardware compatible.
+Las pruebas cubren mapeo, persistencia y migración, crear/editar/compartir/importar proyectos, lectura/deduplicación/cancelación REST, SSE nombrado, WebSocket, comandos ESC/POS y escrituras simuladas BLE/USB. Para recorrer los flujos de la interfaz en Chromium, ejecuta `npm run test:browser` (requiere `chromium` en PATH). Las pruebas simuladas validan estados y bytes aceptados por el transporte; no comprueban impresión física ni sustituyen una prueba con el modelo real.
 
 ## Archivos principales
 

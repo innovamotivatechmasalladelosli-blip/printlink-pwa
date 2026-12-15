@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const profile = await mkdtemp(join(tmpdir(), 'printlink-chromium-'));
+const processes = [];
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolveListen, reject) => server.listen(0, '127.0.0.1', error => error ? reject(error) : resolveListen()));
+  const { port } = server.address();
+  await new Promise(resolveClose => server.close(resolveClose));
+  return port;
+}
+
+async function waitFor(label, operation, timeoutMs = 12_000) {
+  const start = Date.now();
+  let lastError;
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const result = await operation();
+      if (result) return result;
+    } catch (error) { lastError = error; }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 80));
+  }
+  throw new Error(`Tiempo agotado esperando ${label}${lastError ? `: ${lastError.message}` : ''}`);
+}
+
+class DevToolsPage {
+  constructor(socket) {
+    this.socket = socket;
+    this.nextId = 0;
+    this.pending = new Map();
+    this.exceptions = [];
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data);
+      if (message.method === 'Runtime.exceptionThrown') this.exceptions.push(message.params.exceptionDetails.text);
+      if (message.id && this.pending.has(message.id)) {
+        const { resolve: resolveCall, reject: rejectCall } = this.pending.get(message.id);
+        this.pending.delete(message.id);
+        if (message.error) rejectCall(new Error(message.error.message));
+        else resolveCall(message.result);
+      }
+    });
+  }
+
+  call(method, params = {}) {
+    const id = ++this.nextId;
+    return new Promise((resolveCall, rejectCall) => {
+      this.pending.set(id, { resolve: resolveCall, reject: rejectCall });
+      this.socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async evaluate(expression) {
+    const response = await this.call('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true
+    });
+    if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
+    return response.result?.value;
+  }
+
+  async navigate(url) {
+    await this.call('Page.navigate', { url });
+    await waitFor(`carga de ${url}`, async () => await this.evaluate('document.readyState') === 'complete');
+  }
+
+  async waitForSelector(selector, timeoutMs = 12_000) {
+    return waitFor(`selector ${selector}`, async () => await this.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), timeoutMs);
+  }
+}
+
+try {
+  const [httpPort, debugPort] = await Promise.all([freePort(), freePort()]);
+  const server = spawn('python3', ['-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', repo], { stdio: 'ignore' });
+  processes.push(server);
+  await waitFor('servidor local', async () => (await fetch(`http://127.0.0.1:${httpPort}/`)).ok);
+
+  const chromium = spawn(process.env.CHROMIUM_PATH || 'chromium', [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--remote-allow-origins=*', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, 'about:blank'
+  ], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  processes.push(chromium);
+
+  const targets = await waitFor('Chrome DevTools', async () => {
+    const response = await fetch(`http://127.0.0.1:${debugPort}/json`);
+    if (!response.ok) return null;
+    const list = await response.json();
+    return list.find(target => target.type === 'page' && target.webSocketDebuggerUrl);
+  });
+  const socket = new WebSocket(targets.webSocketDebuggerUrl);
+  await new Promise((resolveOpen, rejectOpen) => {
+    socket.addEventListener('open', resolveOpen, { once: true });
+    socket.addEventListener('error', rejectOpen, { once: true });
+  });
+  const page = new DevToolsPage(socket);
+  await page.call('Page.enable');
+  await page.call('Runtime.enable');
+  await page.navigate(`http://127.0.0.1:${httpPort}/`);
+  await page.evaluate('localStorage.clear(); location.reload()');
+  await page.waitForSelector('.empty strong');
+  assert.equal(await page.evaluate("document.querySelector('.empty strong').textContent"), 'Todavía no tienes proyectos');
+
+  await page.evaluate("document.querySelector('#newProjectBtn').click()");
+  await page.waitForSelector('#editorCard:not([hidden])');
+  await page.evaluate(`(() => {
+    document.querySelector('#projectName').value = 'Prueba navegador';
+    const type = document.querySelector('#triggerType');
+    type.value = 'sse';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    const sseEvent = document.querySelector('#sseEventField');
+    const sseControlShown = !sseEvent.classList.contains('hidden');
+    document.querySelector('#sseEventName').value = 'order.created';
+    type.value = 'manual';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    window.__sseControlWorks = sseControlShown && sseEvent.classList.contains('hidden');
+    const numberPath = document.querySelectorAll('.mapping-path')[1];
+    numberPath.value = 'order.id';
+    const template = document.querySelector('#ticketTemplate');
+    template.value = 'Pedido {{numero}}';
+    template.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#projectForm').requestSubmit();
+  })()`);
+  assert.equal(await page.evaluate('window.__sseControlWorks'), true, 'el ajuste SSE solo aparece al elegir ese tipo de fuente');
+  await waitFor('proyecto creado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador'"));
+  const original = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
+  assert.equal(original.source.type, 'manual');
+  assert.match(original.template, /Pedido/);
+
+  await page.evaluate("document.querySelector('[data-action=edit]').click()");
+  await page.waitForSelector('#editorCard:not([hidden])');
+  await page.evaluate(`(() => {
+    document.querySelector('#projectName').value = 'Prueba navegador editada';
+    document.querySelector('#projectForm').requestSubmit();
+  })()`);
+  await waitFor('proyecto editado', async () => await page.evaluate("document.querySelector('.project-info strong')?.textContent === 'Prueba navegador editada'"));
+  const edited = await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1'))[0]");
+  assert.equal(edited.createdAt, original.createdAt, 'editar mantiene la fecha de creación');
+  assert.ok(Date.parse(edited.updatedAt) >= Date.parse(original.updatedAt), 'editar actualiza la fecha de modificación');
+
+  await page.evaluate(`Object.defineProperty(navigator, 'share', {
+    configurable: true,
+    value: async ({ url }) => { window.__sharedUrl = url; }
+  });
+  document.querySelector('[data-action=share]').click()`);
+  const shareUrl = await waitFor('enlace compartido', async () => await page.evaluate('window.__sharedUrl'));
+  assert.ok(shareUrl.includes('?import='), 'genera un enlace de importación');
+  await page.navigate(shareUrl);
+  await waitFor('importación guardada', async () => await page.evaluate("JSON.parse(localStorage.getItem('printlink.projects.v1')).length === 2"));
+  assert.equal(await page.evaluate('location.search'), '', 'el enlace de importación se limpia tras guardarlo');
+
+  await page.evaluate(`(() => {
+    document.querySelector('[data-tab=monitor]').click();
+    const project = document.querySelector('#monitorProjectSelect');
+    project.value = project.options[1].value;
+    project.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#manualEventJson').value = '{"order":{"id":"INV-82"}}';
+    document.querySelector('#manualEventBtn').click();
+  })()`);
+  await waitFor('evento procesado', async () => await page.evaluate("document.querySelector('#eventsCount').textContent === '1' && document.querySelector('#ticketPreview').textContent.includes('INV-82')"));
+  assert.match(await page.evaluate("document.querySelector('#console').textContent"), /no se imprimió porque no hay impresora conectada/);
+  assert.equal(await page.evaluate("document.querySelector('#printedCount').textContent"), '0', 'sin hardware no afirma envíos ni impresión física');
+
+  await page.evaluate(`(() => {
+    document.querySelector('[data-tab=projects]').click();
+    document.querySelector('.project-row [data-action=edit]').click();
+  })()`);
+  await page.waitForSelector('#editorCard:not([hidden])');
+  await page.evaluate(`(() => {
+    const mode = document.querySelector('#mappingMode');
+    mode.value = 'script';
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#mappingSample').value = '{"order":{"items":[{"id":"T-1"}]}}';
+    document.querySelector('#mappingScript').value = "return { numero: helpers.get(event, 'order.items[0].id', 'missing') };";
+    document.querySelector('#testMappingBtn').click();
+  })()`);
+  await waitFor('mapeo JavaScript con ruta de arreglo', async () => await page.evaluate(`(() => {
+    try { return JSON.parse(document.querySelector('#mappingPreview').textContent).numero === 'T-1'; }
+    catch { return false; }
+  })()`));
+
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  assert.equal(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true, 'la interfaz no desborda horizontalmente en viewport móvil');
+  assert.equal(await page.evaluate("document.querySelector('#printerStatusTop').textContent.includes('desconectada')"), true);
+  assert.deepEqual(page.exceptions, [], `sin excepciones de navegador: ${page.exceptions.join('; ')}`);
+  socket.close();
+  console.log('OK: navegador real probó crear, editar, compartir, importar, entrada manual, mapeo script con arreglos y diseño móvil; sin impresión afirmada.');
+} finally {
+  for (const child of processes) {
+    if (child.exitCode !== null) continue;
+    try {
+      if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGTERM');
+      else child.kill('SIGTERM');
+    } catch { child.kill('SIGTERM'); }
+  }
+  await Promise.all(processes.map(child => new Promise(resolveExit => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolveExit();
+    child.once('exit', resolveExit);
+    setTimeout(resolveExit, 5_000).unref();
+  })));
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(profile, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (error.code !== 'ENOTEMPTY' || attempt === 9) throw error;
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 200));
+    }
+  }
+}

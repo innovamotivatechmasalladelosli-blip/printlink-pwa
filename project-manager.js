@@ -2,10 +2,15 @@ import { normalizeMapping } from './data-mapper.js';
 
 const STORAGE_KEY = 'printlink.projects.v1';
 const ALLOWED_TRIGGERS = new Set(['rest', 'sse', 'websocket', 'manual']);
-const SENSITIVE_QUERY = /^(token|access_token|api[_-]?key|key|secret|password|auth|authorization)$/i;
+const SENSITIVE_QUERY = /(token|secret|password|authorization|api[_-]?key|access[_-]?key|^key$|^auth$)/i;
 
 function makeId() {
   return globalThis.crypto?.randomUUID?.() ?? `p-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function normalizeTimestamp(value, fallback) {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return fallback;
+  return new Date(value).toISOString();
 }
 
 function normalizeProject(input) {
@@ -14,9 +19,11 @@ function normalizeProject(input) {
   const source = input.source && typeof input.source === 'object' ? input.source : {};
   const type = ALLOWED_TRIGGERS.has(source.type) ? source.type : 'manual';
   const url = String(source.url ?? '').trim();
+  const eventName = String(source.eventName ?? '').trim();
   const intervalMs = Math.min(3_600_000, Math.max(5_000, Number(source.intervalMs) || 15_000));
   if (!name) throw new Error('El proyecto necesita un nombre.');
   if (type !== 'manual' && !url) throw new Error('Agrega la URL de la fuente.');
+  if (type === 'sse' && eventName && !/^[A-Za-z0-9_.-]{1,80}$/.test(eventName)) throw new Error('El nombre del evento SSE solo puede incluir letras, números, punto, guion y guion bajo.');
   if (url) {
     let parsed;
     try { parsed = new URL(url); } catch { throw new Error('La URL de la fuente no es válida.'); }
@@ -24,13 +31,16 @@ function normalizeProject(input) {
     if (!protocols.includes(parsed.protocol)) throw new Error(`Este origen requiere una URL ${type === 'websocket' ? 'ws:// o wss://' : 'http:// o https://'}.`);
   }
   return {
-    id: String(input.id || makeId()),
+    id: (() => {
+      const value = String(input.id ?? '').trim();
+      return value && value.length <= 120 ? value : makeId();
+    })(),
     name,
-    source: { type, url, intervalMs, emitInitial: type === 'rest' && Boolean(source.emitInitial) },
+    source: { type, url, eventName: type === 'sse' ? eventName : '', intervalMs, emitInitial: type === 'rest' && Boolean(source.emitInitial) },
     template: String(input.template ?? '{{titulo}}\n{{numero}}\n{{fecha}}').slice(0, 6000),
     mapping: normalizeMapping(input.mapping),
-    createdAt: input.createdAt || new Date().toISOString(),
-    updatedAt: input.updatedAt || new Date().toISOString()
+    createdAt: normalizeTimestamp(input.createdAt, new Date().toISOString()),
+    updatedAt: normalizeTimestamp(input.updatedAt, new Date().toISOString())
   };
 }
 
@@ -57,10 +67,24 @@ export class ProjectManager {
 
   read() {
     try {
-      const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-      return Array.isArray(value) ? value.flatMap(item => {
-        try { return [normalizeProject(item)]; } catch { return []; }
-      }) : [];
+      const raw = localStorage.getItem(STORAGE_KEY) || '[]';
+      const value = JSON.parse(raw);
+      if (!Array.isArray(value)) return [];
+      const ids = new Set();
+      const projects = [];
+      for (const item of value) {
+        try {
+          const project = normalizeProject(item);
+          if (ids.has(project.id)) project.id = makeId();
+          ids.add(project.id);
+          projects.push(project);
+        } catch { /* Omite proyectos que no pueden repararse con seguridad. */ }
+      }
+      const serialized = JSON.stringify(projects);
+      if (serialized !== raw) {
+        try { localStorage.setItem(STORAGE_KEY, serialized); } catch { /* Sigue con la copia saneada en memoria. */ }
+      }
+      return projects;
     } catch {
       return [];
     }
@@ -79,11 +103,17 @@ export class ProjectManager {
     this.onChange(this.list());
   }
 
-  list() { return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
+  list() { return [...this.projects].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)); }
   get(id) { return this.projects.find(project => project.id === id) ?? null; }
 
   upsert(input) {
-    const project = normalizeProject(input);
+    const existing = this.projects.find(item => item.id === String(input?.id || ''));
+    const now = new Date().toISOString();
+    const project = normalizeProject({
+      ...input,
+      createdAt: input?.createdAt || existing?.createdAt || now,
+      updatedAt: now
+    });
     const nextProjects = [...this.projects];
     const index = nextProjects.findIndex(item => item.id === project.id);
     if (index >= 0) nextProjects[index] = project;
@@ -102,7 +132,9 @@ export class ProjectManager {
     if (!project) throw new Error('No se encontró ese proyecto.');
     if (project.source.url) {
       const parsed = new URL(project.source.url);
-      for (const key of parsed.searchParams.keys()) {
+      const fragment = parsed.hash.replace(/^#/, '').replace(/^\//, '');
+      const hashParams = new URLSearchParams(fragment);
+      for (const key of [...parsed.searchParams.keys(), ...hashParams.keys()]) {
         if (SENSITIVE_QUERY.test(key)) throw new Error('La URL contiene un parámetro que parece secreto. Elimínalo antes de compartir.');
       }
       if (parsed.username || parsed.password) throw new Error('La URL incluye credenciales. Elimínalas antes de compartir.');
